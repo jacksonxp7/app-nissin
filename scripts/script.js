@@ -2,6 +2,7 @@ import { header } from './header.js';
 import { verificar_login, pushvalidade } from './login.js';
 import { abastecer_screen } from './abastecimento.js';
 import { rodarEstoqueCompleto } from './estoque.js';
+import { rodarEstoqueConfianca } from './estoque-confianca.js';
 import { validadesfunc } from './validade.js';
 import { rodarDashboard } from './dashboard.js';
 import { giro_vendas_screen } from './giro.js';
@@ -20,6 +21,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     header();
     abastecer_screen();
     rodarEstoqueCompleto();
+    rodarEstoqueConfianca();
     rodarDashboard();
 
     // Se estiver logado, carregamos as telas que buscam dados no Firebase
