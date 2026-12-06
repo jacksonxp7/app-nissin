@@ -180,22 +180,16 @@ function renderizarPerfil(user) {
             <input type="file" id="input_file_fallback" style="display:none;" accept="image/*">
         </div>
     `;
-    // Evento de Sair
+    // Evento de Sair - sem confirm e sem recarregar
     const btnSair = el('logout_btn');
     if (btnSair) {
-        btnSair.addEventListener('click', () => {
+        btnSair.addEventListener('click', async () => {
             localStorage.removeItem('sessao_ikeda');
-            location.replace('./index.html');
-        });
+            await verificar_login();
+        });    
+        btnSair.onmouseover = () => btnSair.style.background = '#c0392b';
+        btnSair.onmouseout = () => btnSair.style.background = '#e74c3c';
     }
-
-    
-
-    // Hover do botão Sair
-    const btnSair = el('logout_btn');
-    btnSair.onmouseover = () => btnSair.style.background = '#c0392b';
-    btnSair.onmouseout = () => btnSair.style.background = '#e74c3c';
-
     // Eventos de clique duplo para trocar imagem
     el('perfil_foto').ondblclick = () => prepararTroca(user.nome, 'foto');
     el('perfil_qrcode').ondblclick = () => prepararTroca(user.nome, 'qrcode');
