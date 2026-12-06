@@ -200,13 +200,17 @@ export async function configs_screen() {
                 await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "geral"), geralObj);
                 await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "marcas"), marcasObj);
 
+                const { rodarEstoqueCompleto } = await import('./estoque.js');
+                const { validadesfunc } = await import('./validade.js');
+                await rodarEstoqueCompleto();
+                validadesfunc();
                 if (typeof toque === 'function') toque('mario_coin_s');
-                alert("Configurações atualizadas!");
-                location.reload();
+                btn.innerText = "SALVO ✓";
+                setTimeout(() => { btn.innerText = "SALVAR TUDO"; }, 2500);
             } catch (e) {
-                alert("Erro ao salvar.");
+                btn.innerText = "ERRO AO SALVAR";
+                setTimeout(() => { btn.innerText = "SALVAR TUDO"; }, 2500);
             } finally {
-                btn.innerText = "SALVAR CONFIGURAÇÕES";
                 btn.disabled = false;
             }
         };
