@@ -284,15 +284,45 @@ export async function pushvalidade() {
         if (dias <= 10) alertas.push({ ...item, dias });
     });
 
-    if (alertas.length > 0) {
-        container.classList.remove('hide');
-        alertas.forEach(a => {
-            const div = document.createElement('div');
-            div.className = a.dias <= 0 ? 'alerta-validade-venceu' : 'alerta-validade';
-            div.textContent = `${a.dias <= 0 ? '❌' : '⚠️'} ${a.nome} (${a.dias}d)`;
-            container.appendChild(div);
-        });
-    } else {
+    if (alertas.length === 0) {
         container.classList.add('hide');
+        container.classList.remove('push');
+        return;
     }
+
+    alertas.sort((a, b) => a.dias - b.dias);
+    const total = alertas.length;
+    const mostrar = alertas.slice(0, 5);
+    container.classList.remove('hide');
+
+    const resumo = document.createElement('div');
+    resumo.textContent = total > 5
+        ? `⚠️ ${total} produtos vencendo/vencidos — mostrando os 5 mais urgentes`
+        : `⚠️ ${total} produto(s) vencendo/vencido(s)`;
+    resumo.style.cssText = "font-weight:900; color:white; text-align:center; margin-bottom:10px;";
+    container.appendChild(resumo);
+
+    mostrar.forEach(a => {
+        const div = document.createElement('div');
+        div.className = a.dias <= 0 ? 'alerta-validade-venceu' : 'alerta-validade';
+        div.textContent = `${a.dias <= 0 ? '❌' : '⚠️'} ${a.nome} (${a.dias}d)`;
+        container.appendChild(div);
+    });
+
+    const btnFechar = document.createElement('button');
+    btnFechar.textContent = 'FECHAR ✕';
+    btnFechar.style.cssText = "margin-top:10px; padding:10px 16px; border:none; border-radius:10px; background:white; color:#2c3e50; font-weight:900; cursor:pointer; width:100%;";
+    btnFechar.onclick = () => {
+        container.classList.add('hide');
+        container.classList.remove('push');
+    };
+    container.appendChild(btnFechar);
+
+    container.classList.remove('push');
+    void container.offsetWidth;
+    container.classList.add('push');
+    setTimeout(() => {
+        container.classList.add('hide');
+        container.classList.remove('push');
+    }, 8000);
 }
