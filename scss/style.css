@@ -1026,3 +1026,118 @@ body {
   align-items: center;
   gap: 10px;
 }/*# sourceMappingURL=style.css.map */
+
+/* ============================================================
+   11. TEMAS (COR / LETRA / TAMANHO)
+   O tema é aplicado por data-tema / data-fonte / data-tamanho
+   no <body> (ver scripts/tema.js). Azul é o padrão do arquivo
+   e não precisa de override.
+   ============================================================ */
+
+/* --- Controles de cor na tela de Configurações --- */
+#configs .tema_cores {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+#configs .tema_cor_btn {
+  flex: 1;
+  min-width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  color: white;
+  font-weight: 800;
+  font-size: 13px;
+  cursor: pointer;
+}
+#configs .tema_cor_btn.selecionado {
+  outline: 3px solid white;
+  box-shadow: 0 0 0 5px var(--accent);
+}
+
+/* --- Letra (o * do reset fixa a fonte, por isso o override é no *) --- */
+body[data-fonte="arial"] * { font-family: Arial, Helvetica, sans-serif; }
+body[data-fonte="verdana"] * { font-family: Verdana, Geneva, sans-serif; }
+
+/* --- Tamanho grande --- */
+body[data-tamanho="grande"] #menu .btn_menu { font-size: 30px; }
+body[data-tamanho="grande"] #itens .class_categoria,
+body[data-tamanho="grande"] #itens_confianca .class_categoria { font-size: 32px; }
+body[data-tamanho="grande"] #itens .class_produto .produto .texto_descritivo,
+body[data-tamanho="grande"] #itens_confianca .class_produto .produto .texto_descritivo { font-size: 15px; height: 64px; }
+body[data-tamanho="grande"] #itens .class_produto .produto p,
+body[data-tamanho="grande"] #itens_confianca .class_produto .produto p { font-size: 19px; }
+body[data-tamanho="grande"] #logo #ikeda_nome { font-size: 28px; }
+body[data-tamanho="grande"] #configs .config_card h3 { font-size: 23px; }
+
+/* --- Preset PRETO --- */
+body[data-tema="preto"] {
+  --primary: #111111;
+  --secondary: #333333;
+  --accent: #6b7280;
+  background: #1a1a1a;
+}
+body[data-tema="preto"] #logo { background: #262626; }
+body[data-tema="preto"] #logo #ikeda_nome { color: #f1f5f9; }
+body[data-tema="preto"] #logo .btn_header { background: #4b5563; }
+body[data-tema="preto"] #menu { background: #1a1a1a; }
+body[data-tema="preto"] #menu .btn_menu { background: #404040; }
+body[data-tema="preto"] #configs .config_card h3 { color: #9ca3af; }
+body[data-tema="preto"] #configs #lista_marcas_sortable .marca_item { border-left-color: #9ca3af; }
+body[data-tema="preto"] #configs #lista_marcas_sortable .marca_item.dragging { border-color: #9ca3af; }
+body[data-tema="preto"] #configs #salvar_configs { background: #9ca3af; }
+body[data-tema="preto"] .switch input:checked + .slider { background-color: #9ca3af; }
+body[data-tema="preto"] #chat #chat_input_area #btn_chat_menu { background: #333333; }
+
+/* --- Preset VERMELHO --- */
+body[data-tema="vermelho"] {
+  --primary: #7f1d1d;
+  --secondary: #dc2626;
+  --accent: #ef4444;
+  background: #fecaca;
+}
+body[data-tema="vermelho"] #logo { background: #fca5a5; }
+body[data-tema="vermelho"] #menu { background: #fecaca; }
+body[data-tema="vermelho"] #menu .btn_menu { background: #dc2626; }
+body[data-tema="vermelho"] #configs .config_card h3 { color: #ef4444; }
+body[data-tema="vermelho"] #configs #lista_marcas_sortable .marca_item { border-left-color: #ef4444; }
+body[data-tema="vermelho"] #configs #lista_marcas_sortable .marca_item.dragging { border-color: #ef4444; }
+body[data-tema="vermelho"] #configs #salvar_configs { background: #ef4444; }
+body[data-tema="vermelho"] .switch input:checked + .slider { background-color: #ef4444; }
+body[data-tema="vermelho"] #chat #chat_input_area #btn_chat_menu { background: #dc2626; }
+
+/* --- Preset VERDE --- */
+body[data-tema="verde"] {
+  --primary: #14532d;
+  --secondary: #22c55e;
+  --accent: #16a34a;
+  background: #bbf7d0;
+}
+body[data-tema="verde"] #logo { background: #86efac; }
+body[data-tema="verde"] #menu { background: #bbf7d0; }
+body[data-tema="verde"] #menu .btn_menu { background: #22c55e; }
+body[data-tema="verde"] #configs .config_card h3 { color: #16a34a; }
+body[data-tema="verde"] #configs #lista_marcas_sortable .marca_item { border-left-color: #16a34a; }
+body[data-tema="verde"] #configs #lista_marcas_sortable .marca_item.dragging { border-color: #16a34a; }
+body[data-tema="verde"] #configs #salvar_configs { background: #16a34a; }
+body[data-tema="verde"] .switch input:checked + .slider { background-color: #16a34a; }
+body[data-tema="verde"] #chat #chat_input_area #btn_chat_menu { background: #22c55e; }
+
+/* --- Preset ROXO --- */
+body[data-tema="roxo"] {
+  --primary: #4c1d95;
+  --secondary: #8b5cf6;
+  --accent: #7c3aed;
+  background: #ddd6fe;
+}
+body[data-tema="roxo"] #logo { background: #c4b5fd; }
+body[data-tema="roxo"] #menu { background: #ddd6fe; }
+body[data-tema="roxo"] #menu .btn_menu { background: #8b5cf6; }
+body[data-tema="roxo"] #configs .config_card h3 { color: #a78bfa; }
+body[data-tema="roxo"] #configs #lista_marcas_sortable .marca_item { border-left-color: #a78bfa; }
+body[data-tema="roxo"] #configs #lista_marcas_sortable .marca_item.dragging { border-color: #a78bfa; }
+body[data-tema="roxo"] #configs #salvar_configs { background: #a78bfa; }
+body[data-tema="roxo"] .switch input:checked + .slider { background-color: #a78bfa; }
+body[data-tema="roxo"] #chat #chat_input_area #btn_chat_menu { background: #8b5cf6; }
+
