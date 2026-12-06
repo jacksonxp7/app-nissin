@@ -1,6 +1,7 @@
 import { el, toque } from './utils.js';
 import { db } from './firebase.js';
 import { doc, setDoc, getDoc, collection, getDocs } from "https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore.js";
+import { lerTemaAtual, initTemaControls } from './tema.js';
 
 export async function getConfigs() {
     const userSessao = JSON.parse(localStorage.getItem('sessao_ikeda'));
@@ -130,6 +131,8 @@ export async function configs_screen() {
     const cHoras = el('cfg_horarios');
     if (cAviso) cAviso.value = cfgGeral.diasAviso || 7;
     if (cHoras) cHoras.value = (cfgGeral.horarios || []).join(', ');
+    // Preenche e liga os controles de tema (cor, letra, tamanho)
+    initTemaControls(cfgGeral.tema);
 
     const container = el('lista_marcas_sortable');
     if (!container) return;
@@ -194,7 +197,8 @@ export async function configs_screen() {
 
                 const geralObj = {
                     diasAviso: parseInt(el('cfg_dias_aviso').value) || 7,
-                    horarios: el('cfg_horarios').value.split(',').map(h => h.trim()).filter(h => h !== "")
+                    horarios: el('cfg_horarios').value.split(',').map(h => h.trim()).filter(h => h !== ""),
+                    tema: lerTemaAtual()
                 };
 
                 await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "geral"), geralObj);
