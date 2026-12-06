@@ -180,14 +180,16 @@ function renderizarPerfil(user) {
             <input type="file" id="input_file_fallback" style="display:none;" accept="image/*">
         </div>
     `;
-
     // Evento de Sair
-    el('logout_btn').onclick = () => {
-        if (confirm("Deseja realmente sair?")) {
-            localStorage.clear();
-            location.reload();
-        }
-    };
+    const btnSair = el('logout_btn');
+    if (btnSair) {
+        btnSair.addEventListener('click', () => {
+            localStorage.removeItem('sessao_ikeda');
+            location.replace('./index.html');
+        });
+    }
+
+    
 
     // Hover do botão Sair
     const btnSair = el('logout_btn');
