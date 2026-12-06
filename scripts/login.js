@@ -113,7 +113,17 @@ async function login() {
         if (snap.exists() && snap.data().senha === pass) {
             localStorage.setItem('sessao_ikeda', JSON.stringify({ nome: user }));
             toque('mario_coin_s');
-            location.reload();
+            await verificar_login();
+            const { validadesfunc } = await import('./validade.js');
+            const { giro_vendas_screen } = await import('./giro.js');
+            const { configs_screen } = await import('./configs.js');
+            const { layout } = await import('./layout.js');
+            const { chat_screen } = await import('./chat.js');
+            await validadesfunc();
+            await giro_vendas_screen();
+            await configs_screen();
+            await layout();
+            chat_screen();
         } else {
             alert("Usuário ou senha incorretos.");
         }
