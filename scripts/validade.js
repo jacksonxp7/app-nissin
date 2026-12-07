@@ -25,6 +25,9 @@ let pdfBlob = null;
 let pdfBlobUrl = null;
 let pdfNomeArquivo = '';
 let pdfResumo = '';
+let pdfItens = [];       // itens do relatório, para a tabela HTML do modal
+let pdfTotalQtd = 0;
+let pdfTextoRelatorio = ''; // texto simples do relatório, para copiar
 
 /* ============================================================
    2. INICIALIZAÇÃO DA TELA
@@ -43,6 +46,8 @@ export function validadesfunc() {
     if (btnFecharPdf) btnFecharPdf.onclick = fecharModalPdf;
     if (btnBaixarPdf) btnBaixarPdf.onclick = baixarPdfAtual;
     if (btnCompartilharPdf) btnCompartilharPdf.onclick = compartilharPdfAtual;
+    const btnCopiarPdf = el('pdf_copiar');
+    if (btnCopiarPdf) btnCopiarPdf.onclick = copiarRelatorioAtual;
 
     // Carrega o autocomplete respeitando as marcas ativas e a lista da nuvem
     carregarSugestoesParaValidade();
@@ -249,28 +254,135 @@ function mostrarStatusPdf(msg) {
     if (st) st.textContent = msg || '';
 }
 
+/* Linha de status DENTRO do modal: é a única que o usuário vê
+   com o modal aberto — a #pdf_status fica atrás do modal. */
+function mostrarStatusPdfModal(msg) {
+    const st = el('pdf_status_modal');
+    if (st) st.textContent = msg || '';
+}
+
 function abrirModalPdf() {
     const modal = el('modal_pdf');
     const viewer = el('pdf_viewer');
     const resumo = el('pdf_resumo');
+    const tabela = el('pdf_tabela');
     if (!modal || !viewer || !pdfBlobUrl) return;
     viewer.src = pdfBlobUrl;
     // O botão COMPARTILHAR fica SEMPRE visível. Se o aparelho não
-    // suportar compartilhar, o clique avisa e indica o BAIXAR
+    // suportar compartilhar, o clique avisa e indica o COPIAR
     // (antes o botão era escondido aqui quando o canShare falhava,
     // e no navegador de teste ele sumia do modal).
     if (resumo) resumo.textContent = pdfResumo || '';
+    // Relatório legível dentro do modal: o iframe fica em branco
+    // no WebView do Android (sem visualizador de PDF), mas a tabela
+    // em HTML sempre aparece — dá para ler e tirar print.
+    if (tabela) tabela.innerHTML = montarTabelaHtml(pdfItens, pdfTotalQtd);
+    mostrarStatusPdfModal('');
     modal.classList.remove('hide');
 }
 
 function fecharModalPdf() {
     const modal = el('modal_pdf');
     const viewer = el('pdf_viewer');
+    const tabela = el('pdf_tabela');
     if (modal) modal.classList.add('hide');
     if (viewer) viewer.removeAttribute('src');
+    if (tabela) tabela.innerHTML = '';
+    mostrarStatusPdfModal('');
     if (pdfBlobUrl) { URL.revokeObjectURL(pdfBlobUrl); pdfBlobUrl = null; }
     pdfBlob = null;
     pdfResumo = '';
+    pdfItens = [];
+    pdfTotalQtd = 0;
+    pdfTextoRelatorio = '';
+}
+
+/* Escapa texto para inserir no HTML da tabela (o nome vem do
+   Firestore e pode conter caracteres como <, > ou &). */
+function escHtml(s) {
+    return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+/* Tabela HTML do relatório, igual à do PDF: dá para ler dentro
+   do modal mesmo quando o iframe fica em branco no celular. */
+function montarTabelaHtml(itens, totalQtd) {
+    if (!itens || !itens.length) return '';
+    const hoje = new Date();
+    hoje.setHours(0, 0, 0, 0);
+    const linhas = itens.map(item => {
+        const venc = String(item.validade || '').split('-').reverse().join('/');
+        const dataVal = new Date(String(item.validade || '') + 'T12:00:00');
+        const vencido = !isNaN(dataVal) && dataVal < hoje;
+        return '<tr><td>' + escHtml(item.nome) + '</td>'
+            + '<td class="col_qtd">' + escHtml(item.quantidade) + '</td>'
+            + '<td class="col_venc' + (vencido ? ' vencido' : '') + '">' + escHtml(venc) + '</td></tr>';
+    }).join('');
+    return '<table class="tabela_relatorio"><thead><tr><th>Produto</th><th>Qtd</th><th>Vencimento</th></tr></thead>'
+        + '<tbody>' + linhas + '</tbody>'
+        + '<tfoot><tr><td colspan="3">TOTAL DE ITENS: ' + escHtml(totalQtd) + '</td></tr></tfoot></table>';
+}
+
+/* Texto simples do relatório, para copiar e colar (WhatsApp,
+   notas...). Não passa pelo Latin-1 do jsPDF: a área de
+   transferência é UTF-8, então os acentos ficam intactos. */
+function montarTextoRelatorio(dados) {
+    const linhas = ['Distribuidora Francisco Ikeda',
+        'Relatório de Validades - ' + String(dados.usuario).toUpperCase(),
+        'Gerado em: ' + dados.dataHora, ''];
+    dados.itens.forEach(item => {
+        const venc = String(item.validade || '').split('-').reverse().join('/');
+        linhas.push(item.nome + ' — ' + item.quantidade + ' un — ' + venc);
+    });
+    linhas.push('', 'TOTAL DE ITENS: ' + dados.totalQtd);
+    return linhas.join('\n');
+}
+
+/* Copia o relatório como texto. Funciona no WebView do Android:
+   tenta a Clipboard API e cai para o textarea + execCommand,
+   que é o método que funciona nos WebViews antigos. O resultado
+   aparece DENTRO do modal. */
+async function copiarRelatorioAtual() {
+    if (!pdfTextoRelatorio) {
+        mostrarStatusPdfModal('Nada para copiar.');
+        return;
+    }
+    // 1) Clipboard API (navegador moderno / WebView com HTTPS).
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+            await navigator.clipboard.writeText(pdfTextoRelatorio);
+            mostrarStatusPdfModal('Relatório copiado! Cole onde quiser (WhatsApp, notas...).');
+            return;
+        } catch (e) {
+            console.warn('clipboard.writeText falhou, tentando fallback:', e);
+        }
+    }
+    // 2) Fallback: textarea escondido + execCommand('copy').
+    try {
+        const ta = document.createElement('textarea');
+        ta.value = pdfTextoRelatorio;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '0';
+        ta.style.left = '0';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, ta.value.length);
+        const ok = document.execCommand('copy');
+        ta.remove();
+        if (ok) {
+            mostrarStatusPdfModal('Relatório copiado! Cole onde quiser (WhatsApp, notas...).');
+            return;
+        }
+    } catch (e) {
+        console.warn('execCommand copy falhou:', e);
+    }
+    mostrarStatusPdfModal('Não foi possível copiar aqui. Leia o relatório na tela acima.');
 }
 
 async function baixarPdfAtual() {
@@ -285,12 +397,18 @@ async function baixarPdfAtual() {
                 directory: 'CACHE'
             });
             await FileOpener.open({ filePath: result.uri, contentType: 'application/pdf' });
+            mostrarStatusPdfModal('PDF aberto!');
             return;
         } catch (e) {
             console.warn('Download nativo falhou, caindo para o download do navegador:', e);
         }
     }
     // 2) Navegador / WebView sem os plugins: download pelo link.
+    // No WebView do Android esse clique não baixa nada (o sistema
+    // não tem gerenciador de downloads para blob:) — por isso o
+    // aviso aparece DENTRO do modal, apontando para o COPIAR.
+    const ehAppCelular = (window.Capacitor?.isNativePlatform && window.Capacitor.isNativePlatform())
+        || (/Android/i.test(navigator.userAgent) && /; wv\)/.test(navigator.userAgent));
     if (!pdfBlobUrl) pdfBlobUrl = URL.createObjectURL(pdfBlob);
     const a = document.createElement('a');
     a.href = pdfBlobUrl;
@@ -298,6 +416,11 @@ async function baixarPdfAtual() {
     document.body.appendChild(a);
     a.click();
     a.remove();
+    if (ehAppCelular) {
+        mostrarStatusPdfModal('Baixar não funciona neste app — use COPIAR RELATÓRIO.');
+    } else {
+        mostrarStatusPdfModal('PDF baixado!');
+    }
 }
 
 async function compartilharPdfAtual() {
@@ -316,6 +439,7 @@ async function compartilharPdfAtual() {
                 url: result.uri,
                 dialogTitle: 'Compartilhar PDF'
             });
+            mostrarStatusPdfModal('Compartilhado!');
             return;
         } catch (e) {
             console.warn('Compartilhar via Capacitor falhou, tentando Web Share:', e);
@@ -326,6 +450,7 @@ async function compartilharPdfAtual() {
     if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
         try {
             await navigator.share({ files: [arquivo], title: 'Relatório de Validades' });
+            mostrarStatusPdfModal('Compartilhado!');
             return;
         } catch (e) {
             // Usuário cancelou: volta ao modal sem mensagem.
@@ -334,8 +459,8 @@ async function compartilharPdfAtual() {
         }
     }
     // 3) Sem compartilhamento disponível neste aparelho/navegador:
-    // avisa na tela em vez de esconder o botão.
-    mostrarStatusPdf('Compartilhar não disponível aqui — use o botão BAIXAR.');
+    // avisa DENTRO do modal (a linha de fora fica atrás dele).
+    mostrarStatusPdfModal('Compartilhar não funciona neste app — use COPIAR RELATÓRIO.');
 }
 
 function blobParaBase64(blob) {
@@ -391,9 +516,19 @@ async function gerarPDF() {
             totalQtd: totalQtd
         });
 
+        const dataHora = new Date().toLocaleString('pt-BR');
         pdfResumo = itens.length + (itens.length === 1 ? ' item' : ' itens')
-            + ' • Total ' + totalQtd + ' unidades • Gerado em '
-            + new Date().toLocaleString('pt-BR');
+            + ' • Total ' + totalQtd + ' unidades • Gerado em ' + dataHora;
+        // Guarda os dados do relatório para a tabela HTML e para o
+        // COPIAR RELATÓRIO dentro do modal.
+        pdfItens = itens;
+        pdfTotalQtd = totalQtd;
+        pdfTextoRelatorio = montarTextoRelatorio({
+            usuario: userSessao.nome,
+            itens: itens,
+            totalQtd: totalQtd,
+            dataHora: dataHora
+        });
 
         // Entrega: tenta abrir direto no app (Capacitor com os
         // plugins) e, se não existir ou falhar, mostra o PDF no
