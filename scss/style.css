@@ -1322,3 +1322,20 @@ body[data-tema="roxo"] #chat #chat_input_area #btn_chat_menu { background: #8b5c
   cursor: default;
   white-space: normal;
 }
+/* ============================================================
+   14. ESTOQUE CONFIANÇA — PLU E ESTOQUE POR LOJA
+   Linhas abaixo do preço no cartão do produto: PLU e
+   quantidade em estoque na Loja 175 e na Loja 183.
+   Sobrescreve a regra genérica de `p` do cartão (verde,
+   16px, negrito) — por isso o seletor leva a classe.
+   ============================================================ */
+#itens_confianca .class_produto .produto p.plu_estoque {
+  font-weight: 600;
+  font-size: 11px;
+  color: white;
+  margin: 1px 0;
+  text-align: center;
+}
+body[data-tamanho="grande"] #itens_confianca .class_produto .produto p.plu_estoque {
+  font-size: 13px;
+}
