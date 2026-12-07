@@ -2,6 +2,7 @@ import { db } from './firebase.js'; // Removido registrarHistorico pois não ser
 import { getMultiplicador } from './multiplicadores.js';
 import { el, toque } from './utils.js';
 import { getMarcasConfig } from './configs.js'; // Importando para filtrar marcas ativas
+import { anexarSugestoes } from './sugestoes.js'; // Dropdown próprio (o datalist nativo não abre no WebView)
 import { collection, getDocs, query, limit, orderBy, addDoc, deleteDoc, doc } from "https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore.js";
 
 let produtosCache = [];
@@ -50,6 +51,17 @@ export function abastecer_screen() {
     const btnAdd = el('buttonadd');
     if (btnAdd) btnAdd.onclick = adicionarAbastecimento;
     carregarProdutos().then(() => renderizarTabelaNuvem());
+
+    // Dropdown próprio de sugestões (o popup do <datalist> não abre no WebView do celular).
+    // Se a lista estiver vazia ao focar, o dropdown recarrega sozinho.
+    anexarSugestoes(
+        el('abastecer_item'),
+        () => (produtosCache.length ? [...new Set(produtosCache.map(p => p.nome))] : null),
+        async () => {
+            const lista = await carregarProdutos();
+            return [...new Set(lista.map(p => p.nome))];
+        }
+    );
 }
 
 async function adicionarAbastecimento() {
