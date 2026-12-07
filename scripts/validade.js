@@ -1,4 +1,5 @@
 import { el, hojeISO, toque } from './utils.js';
+import { anexarSugestoes } from './sugestoes.js';
 import { getConfigs, getMarcasConfig } from './configs.js'; // Importado getMarcasConfig
 import { db } from './firebase.js'; // Importado db
 import { 
@@ -25,6 +26,9 @@ let pdfBlob = null;
 let pdfBlobUrl = null;
 let pdfNomeArquivo = '';
 let pdfResumo = '';
+
+/* Nomes dos produtos para o dropdown de sugestões (seção 3) */
+let nomesSugestoes = [];
 let pdfItens = [];       // itens do relatório, para a tabela HTML do modal
 let pdfTotalQtd = 0;
 let pdfTextoRelatorio = ''; // texto simples do relatório, para copiar
@@ -52,6 +56,14 @@ export function validadesfunc() {
     // Carrega o autocomplete respeitando as marcas ativas e a lista da nuvem
     carregarSugestoesParaValidade();
     carregarValidades();
+
+    // Dropdown próprio de sugestões (o popup do <datalist> não abre no WebView do celular).
+    // Se a lista estiver vazia ao focar, o dropdown recarrega sozinho.
+    anexarSugestoes(
+        el('add_item_validade'),
+        () => (nomesSugestoes.length ? nomesSugestoes : null),
+        async () => { await carregarSugestoesParaValidade(); returnnomesSugestoes; }
+        );
 }
 
 /* ============================================================
@@ -92,12 +104,15 @@ async function carregarSugestoesParaValidade() {
             });
         }
 
-        // Remove duplicatas e preenche o datalist
+        // Remove duplicatas, guarda para o dropdown e preenche o datalist
         const unicos = [...new Set(nomesEncontrados)];
+        nomesSugestoes = unicos;
         datalist.innerHTML = unicos.map(nome => `<option value="${nome}">`).join('');
+        return nomesSugestoes;
         
     } catch (err) {
         console.error("Erro ao carregar sugestões:", err);
+        return nomesSugestoes;
     }
 }
 
