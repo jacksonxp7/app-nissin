@@ -1202,3 +1202,9 @@ body[data-tema="roxo"] #chat #chat_input_area #btn_chat_menu { background: #8b5c
   cursor: pointer;
 }
 
+#validades #modal_pdf .pdf_resumo {
+  text-align: center;
+   color: #555;
+   font-size: 14px;
+   margin: 0;
+}
