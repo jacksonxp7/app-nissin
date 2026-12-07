@@ -1141,3 +1141,64 @@ body[data-tema="roxo"] #configs #salvar_configs { background: #a78bfa; }
 body[data-tema="roxo"] .switch input:checked + .slider { background-color: #a78bfa; }
 body[data-tema="roxo"] #chat #chat_input_area #btn_chat_menu { background: #8b5cf6; }
 
+/* ============================================================
+   12. MODAL DO PDF (VALIDADES)
+   ============================================================ */
+#validades .pdf_status {
+  text-align: center;
+  color: #555;
+  font-size: 14px;
+  min-height: 18px;
+  margin: 8px 0;
+}
+#validades #modal_pdf {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(0, 0, 0, 0.8);
+  z-index: 10000;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+#validades #modal_pdf .modal_conteudo {
+  background: white;
+  width: 92%;
+  max-height: 88%;
+  border-radius: 20px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+#validades #modal_pdf .modal_conteudo h3 {
+  text-align: center;
+  margin: 0;
+}
+#validades #modal_pdf #pdf_viewer {
+  width: 100%;
+  height: 55vh;
+  border: 1px solid #ddd;
+  border-radius: 10px;
+  background: #f8f8f8;
+}
+#validades #modal_pdf .buttonadd {
+  padding: 12px;
+  background: #3498db;
+  color: white;
+  border: none;
+  border-radius: 10px;
+  font-weight: 800;
+  cursor: pointer;
+}
+#validades #modal_pdf .btn_fechar_modal {
+  padding: 12px;
+  background: #e74c3c;
+  color: white;
+  border: none;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
