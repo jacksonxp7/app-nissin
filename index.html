@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <title>IKEDA App</title>
-    <link rel="stylesheet" href="./scss/style.css?v=3
+    <link rel="stylesheet" href="./scss/style.css?v=4
     <link rel="icon" href="favicon.ico?v=1" type="image/x-icon">
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -52,12 +52,15 @@
     <main id="app" class="show">
         <div id="abastecimento" class="hide pagetabela">
             <div class="input_adicionar">
-                <input list="lista-itens" class="inpute" id="abastecer_item" placeholder="Produto">
+                <div class="campo_sugestao">
+                    <input class="inpute" id="abastecer_item" placeholder="Produto">
+                    <div id="sugestoes_abastecer" class="dropdown_sugestoes hide"></div>                        
+                </div>
                 <datalist id="lista-itens"></datalist>
                 <input type="number" id="quantidade_abastecer" class="inpute" placeholder="Qtd">
                 <select id="unabastecer" class="inpute">
                     <option value="CX">CX</option>
-                    <option value="UN">UN</option>
+                                        <option value="UN">UN</option>
                 </select>
                 <button class="buttonadd" id="buttonadd">ADICIONAR</button>
             </div>
@@ -76,7 +79,10 @@
 
         <div id="validades" class="hide pagetabela">
             <div class="input_adicionar">
-                <input class="inpute" id="add_item_validade" list="lista-itens" placeholder="Produto">
+                <div class="campo_sugestao">
+                    <input class="inpute" id="add_item_validade" placeholder="Produto">
+                    <div id="sugestoes_validade" class="dropdown_sugestoes hide"></div>
+                </div>
                 <input type="number" id="quantidade_itens_validade" class="inpute" placeholder="Qtd">
                 <input type="date" id="validade_item_add" class="inpute">
                 <button id="buttonadd_vldd" class="buttonadd">AGENDAR</button>
@@ -251,7 +257,7 @@
 
 
     </main>
-          <script type="module" src="./scripts/script.js?v=8"></script>
+          <script type="module" src="./scripts/script.js?v=9"></script>
 </body>
 
 </html>
