@@ -85,6 +85,16 @@
                 <tbody id="tbody_vldd"></tbody>
             </table>
             <button id="imprimir_pdf" class="oimprimir">BAIXAR PDF</button>
+            <p id="pdf_status" class="pdf_status"></p>
+            <div id="modal_pdf" class="hide">
+                <div class="modal_conteudo">
+                    <h3>Relatório de Validades</h3>
+                    <iframe id="pdf_viewer" title="Pré-visualização do PDF"></iframe>
+                    <button id="pdf_compartilhar" class="buttonadd">COMPARTILHAR</button>
+                    <button id="pdf_baixar" class="buttonadd">BAIXAR</button>
+                    <button id="fechar_modal_pdf" class="btn_fechar_modal">FECHAR</button>
+                </div>
+            </div>            
         </div>
 
         <div id="dashboard" class="hide pagetabela">
@@ -237,7 +247,7 @@
 
 
     </main>
-          <script type="module" src="./scripts/script.js?v=5"></script>
+          <script type="module" src="./scripts/script.js?v=6"></script>
 </body>
 
 </html>
