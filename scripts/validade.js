@@ -19,6 +19,11 @@ const Filesystem = Plugins?.Filesystem;
 const FileOpener = Plugins?.FileOpener;
 const LocalNotifications = Plugins?.LocalNotifications;
 
+/* Estado do PDF gerado (para o modal de visualização) */
+let pdfBlob = null;
+let pdfBlobUrl = null;
+let pdfNomeArquivo = '';
+
 /* ============================================================
    2. INICIALIZAÇÃO DA TELA
 ============================================================ */
@@ -28,6 +33,14 @@ export function validadesfunc() {
 
     if (btnAdd) btnAdd.onclick = adicionarValidade;
     if (btnPrint) btnPrint.onclick = gerarPDF;
+
+    // Botões do modal do PDF (ver seção 6b)
+    const btnFecharPdf = el('fechar_modal_pdf');
+    const btnBaixarPdf = el('pdf_baixar');
+    const btnCompartilharPdf = el('pdf_compartilhar');
+    if (btnFecharPdf) btnFecharPdf.onclick = fecharModalPdf;
+    if (btnBaixarPdf) btnBaixarPdf.onclick = baixarPdfAtual;
+    if (btnCompartilharPdf) btnCompartilharPdf.onclick = compartilharPdfAtual;
 
     // Carrega o autocomplete respeitando as marcas ativas e a lista da nuvem
     carregarSugestoesParaValidade();
@@ -227,23 +240,106 @@ async function removerValidade(id, nome) {
 /* ============================================================
    7. GERAÇÃO DE PDF
 ============================================================ */
+/* ============================================================
+   6b. STATUS E MODAL DO PDF
+   (o PDF é mostrado dentro do app, num modal, porque o download
+   direto não aparece no app do celular, que é um WebView)
+============================================================ */
+function mostrarStatusPdf(msg) {
+    const st = el('pdf_status');
+    if (st) st.textContent = msg || '';
+}
+
+function abrirModalPdf() {
+    const modal = el('modal_pdf');
+    const viewer = el('pdf_viewer');
+    const btnCompartilhar = el('pdf_compartilhar');
+    if (!modal || !viewer || !pdfBlobUrl) return;
+    viewer.src = pdfBlobUrl;
+    // O botão COMPARTILHAR só aparece quando o aparelho suporta
+    // compartilhar arquivos (é o caminho que funciona no celular).
+    if (btnCompartilhar) {
+        const arquivo = new File([pdfBlob], pdfNomeArquivo, { type: 'application/pdf' });
+        const podeCompartilhar = !!(navigator.canShare && navigator.canShare({ files: [arquivo] }));
+        btnCompartilhar.style.display = podeCompartilhar ? '' : 'none';
+    }
+    modal.classList.remove('hide');
+}
+
+function fecharModalPdf() {
+    const modal = el('modal_pdf');
+    const viewer = el('pdf_viewer');
+    if (modal) modal.classList.add('hide');
+    if (viewer) viewer.removeAttribute('src');
+    if (pdfBlobUrl) { URL.revokeObjectURL(pdfBlobUrl); pdfBlobUrl = null; }
+    pdfBlob = null;
+}
+
+function baixarPdfAtual() {
+    if (!pdfBlobUrl) return;
+    const a = document.createElement('a');
+    a.href = pdfBlobUrl;
+    a.download = pdfNomeArquivo;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+}
+
+async function compartilharPdfAtual() {
+    if (!pdfBlob) return;
+    const arquivo = new File([pdfBlob], pdfNomeArquivo, { type: 'application/pdf' });
+    if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+        try {
+            await navigator.share({ files: [arquivo], title: 'Relatório de Validades' });
+            return;
+        } catch (e) {
+            // Usuário cancelou ou o compartilhamento falhou: cai para o download.
+        }
+    }
+    baixarPdfAtual();
+}
+
+function blobParaBase64(blob) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(String(reader.result).split(',')[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+    });
+}
+
+/* ============================================================
+   7. GERAÇÃO DE PDF
+============================================================ */
 async function gerarPDF() {
-    if (typeof html2pdf === 'undefined') return alert("Biblioteca PDF não carregada.");
+    const btn = el('imprimir_pdf');
+
+    if (typeof html2pdf === 'undefined') {
+        mostrarStatusPdf('Biblioteca PDF não carregada. Feche e abra o app novamente.');
+        return;
+    }
 
     const userSessao = JSON.parse(localStorage.getItem('sessao_ikeda'));
-    const btn = el('imprimir_pdf');
-    btn.innerText = "GERANDO...";
-    btn.disabled = true;
+    if (!userSessao) {
+        mostrarStatusPdf('Você precisa estar logado!');
+        return;
+    }
+
+    if (btn) { btn.innerText = 'GERANDO...'; btn.disabled = true; }
+    mostrarStatusPdf('Gerando PDF...');
+
+    // O relatório precisa estar ANEXADO ao documento para o html2canvas
+    // conseguir medir e desenhar o conteúdo. Um nó solto (createElement
+    // sem append) não tem layout: o PDF saía em branco ou dava erro.
+    const containerPdf = document.createElement('div');
+    containerPdf.style.cssText = 'position:fixed; left:-10000px; top:0; width:794px; background:#ffffff; padding:20px;';
 
     try {
         const snap = await getDocs(query(collection(db, "usuarios", userSessao.nome, "validades"), orderBy("validade", "asc")));
         if (snap.empty) {
-            alert("Não há dados para gerar relatório.");
+            mostrarStatusPdf('Não há validades para gerar o relatório.');
             return;
         }
-
-        const containerPdf = document.createElement('div');
-        containerPdf.style.padding = "20px";
 
         let linhasHtml = "";
         snap.forEach(d => {
@@ -274,30 +370,47 @@ async function gerarPDF() {
             </table>
         `;
 
+        // Anexa fora da tela (invisível, mas com layout) antes de renderizar.
+        document.body.appendChild(containerPdf);
+
+        const nomeArquivo = `Validades_${userSessao.nome}.pdf`;
         const opt = {
             margin: 10,
-            filename: `Validades_${userSessao.nome}.pdf`,
+            filename: nomeArquivo,
             html2canvas: { scale: 2 },
             jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
         };
 
-        if (window.Capacitor?.isNativePlatform()) {
-            const pdfBase64 = await html2pdf().set(opt).from(containerPdf).outputPdf('datauristring');
+        const blob = await html2pdf().set(opt).from(containerPdf).outputPdf('blob');
+
+        if (window.Capacitor?.isNativePlatform() && Filesystem && FileOpener) {
+            const base64 = await blobParaBase64(blob);
             const result = await Filesystem.writeFile({
-                path: `Validades_${Date.now()}.pdf`,
-                data: pdfBase64.split(',')[1],
+                path: nomeArquivo,
+                data: base64,
                 directory: 'CACHE'
             });
             await FileOpener.open({ filePath: result.uri, contentType: 'application/pdf' });
+            mostrarStatusPdf('PDF aberto!');
         } else {
-            await html2pdf().set(opt).from(containerPdf).save();
+            // Navegador e app do celular (WebView): mostra o PDF dentro do
+            // app, num modal. O download direto (.save) não aparece no
+            // WebView, por isso o modal tem COMPARTILHAR (abre a tela de
+            // compartilhar do Android: WhatsApp, Arquivos, imprimir...)
+            // e BAIXAR (funciona no navegador do computador).
+            pdfBlob = blob;
+            pdfNomeArquivo = nomeArquivo;
+            if (pdfBlobUrl) URL.revokeObjectURL(pdfBlobUrl);
+            pdfBlobUrl = URL.createObjectURL(blob);
+            mostrarStatusPdf('PDF pronto!');
+            abrirModalPdf();
         }
     } catch (err) {
         console.error(err);
-        alert("Erro ao gerar PDF.");
+        mostrarStatusPdf('Erro ao gerar PDF. Tente novamente.');
     } finally {
-        btn.innerText = "IMPRIMIR PDF";
-        btn.disabled = false;
+        containerPdf.remove();
+        if (btn) { btn.innerText = 'BAIXAR PDF'; btn.disabled = false; }
     }
 }
 
