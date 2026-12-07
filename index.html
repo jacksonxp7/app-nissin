@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <title>IKEDA App</title>
-    <link rel="stylesheet" href="./scss/style.css">
+    <link rel="stylesheet" href="./scss/style.css?v=2">
     <link rel="icon" href="favicon.ico?v=1" type="image/x-icon">
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -89,6 +89,7 @@
             <div id="modal_pdf" class="hide">
                 <div class="modal_conteudo">
                     <h3>Relatório de Validades</h3>
+                                        <p id="pdf_resumo" class="pdf_resumo"></p>
                     <iframe id="pdf_viewer" title="Pré-visualização do PDF"></iframe>
                     <button id="pdf_compartilhar" class="buttonadd">COMPARTILHAR</button>
                     <button id="pdf_baixar" class="buttonadd">BAIXAR</button>
@@ -247,7 +248,7 @@
 
 
     </main>
-          <script type="module" src="./scripts/script.js?v=6"></script>
+          <script type="module" src="./scripts/script.js?v=7"></script>
 </body>
 
 </html>
