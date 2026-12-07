@@ -1265,3 +1265,60 @@ body[data-tema="roxo"] #chat #chat_input_area #btn_chat_menu { background: #8b5c
 #validades #modal_pdf .btn_copiar {
   background: #27ae60;
 }
+
+/* ============================================================
+   13. DROPDOWN DE SUGESTÕES (substitui o popup do datalist
+   nativo, que não abre no WebView do celular)
+   ============================================================ */
+.pagetabela .input_adicionar .campo_sugestao {
+  position: relative;
+  width: 100%;
+}
+.pagetabela .input_adicionar .campo_sugestao .inpute {
+  width: 100%;
+}
+.dropdown_sugestoes {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 50;
+  max-height: 240px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  background: white;
+  border: 1px solid #999;
+  border-radius: 10px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+}
+.dropdown_sugestoes .opcao_sugestao {
+  padding: 12px 14px;
+  font-size: 16px;
+  color: #222;
+  border-bottom: 1px solid #eee;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dropdown_sugestoes .opcao_sugestao:last-child {
+  border-bottom: none;
+}
+.dropdown_sugestoes .opcao_sugestao:active {
+  background: #e8f3fd;
+}
+.dropdown_sugestoes .opcao_sugestao.aviso {
+  color: #888;
+  font-size: 15px;
+  text-align: center;
+  cursor: pointer;
+  white-space: normal;
+}
+.dropdown_sugestoes .opcao_sugestao.mais {
+  color: #888;
+  font-size: 14px;
+  text-align: center;
+  cursor: default;
+  white-space: normal;
+}
