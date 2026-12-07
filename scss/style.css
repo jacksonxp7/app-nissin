@@ -1208,3 +1208,60 @@ body[data-tema="roxo"] #chat #chat_input_area #btn_chat_menu { background: #8b5c
    font-size: 14px;
    margin: 0;
 }
+
+#validades #modal_pdf .modal_conteudo {
+  overflow-y: auto;
+}
+#validades #modal_pdf #pdf_viewer {
+  height: 30vh;
+}
+#validades #modal_pdf .pdf_tabela {
+  max-height: 32vh;
+  overflow-y: auto;
+  border: 1px solid #ddd;
+  border-radius: 10px;
+}
+#validades #modal_pdf .pdf_tabela .tabela_relatorio {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+#validades #modal_pdf .pdf_tabela .tabela_relatorio th,
+#validades #modal_pdf .pdf_tabela .tabela_relatorio td {
+  padding: 8px 6px;
+  border-bottom: 1px solid #eee;
+  text-align: left;
+}
+#validades #modal_pdf .pdf_tabela .tabela_relatorio th {
+  background: #f2f2f2;
+  position: sticky;
+  top: 0;
+}
+#validades #modal_pdf .pdf_tabela .tabela_relatorio .col_qtd {
+  text-align: center;
+  width: 48px;
+}
+#validades #modal_pdf .pdf_tabela .tabela_relatorio .col_venc {
+  text-align: center;
+  width: 96px;
+  white-space: nowrap;
+}
+#validades #modal_pdf .pdf_tabela .tabela_relatorio .vencido {
+  color: #c00;
+  font-weight: bold;
+}
+#validades #modal_pdf .pdf_tabela .tabela_relatorio tfoot td {
+  font-weight: bold;
+  background: #f2f2f2;
+  text-align: center;
+}
+#validades #modal_pdf .pdf_status_modal {
+  text-align: center;
+  color: #555;
+  font-size: 14px;
+  min-height: 18px;
+  margin: 0;
+}
+#validades #modal_pdf .btn_copiar {
+  background: #27ae60;
+}
