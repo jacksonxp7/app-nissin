@@ -124,6 +124,10 @@ export async function rodarEstoqueConfianca() {
         preco = Number(preco);
 
 
+        const plu = item.sku ?? item.plu ?? '';
+        const est175 = (typeof item.estoque175 === 'number') ? item.estoque175.toLocaleString('pt-BR') : '—';
+        const est183 = (typeof item.estoque183 === 'number') ? item.estoque183.toLocaleString('pt-BR') : '—';
+
         divProd.innerHTML = `
           <p class="texto_descritivo">${item.nome ?? 'Sem nome'}</p>
           <div class="container_img_estoque">
@@ -133,6 +137,9 @@ export async function rodarEstoqueConfianca() {
             ? preco.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
             : '—'
           }</p>
+          <p class="plu_estoque">PLU ${plu || '—'}</p>
+          <p class="plu_estoque">Loja 175: ${est175} un.</p>
+          <p class="plu_estoque">Loja 183: ${est183} un.</p>
         `;
 
         listaDiv.appendChild(divProd);
