@@ -17,12 +17,14 @@ import {
 const Plugins = window.Capacitor?.Plugins;
 const Filesystem = Plugins?.Filesystem;
 const FileOpener = Plugins?.FileOpener;
+const Share = Plugins?.Share;
 const LocalNotifications = Plugins?.LocalNotifications;
 
 /* Estado do PDF gerado (para o modal de visualização) */
 let pdfBlob = null;
 let pdfBlobUrl = null;
 let pdfNomeArquivo = '';
+let pdfResumo = '';
 
 /* ============================================================
    2. INICIALIZAÇÃO DA TELA
@@ -238,13 +240,10 @@ async function removerValidade(id, nome) {
 }
 
 /* ============================================================
-   7. GERAÇÃO DE PDF
-============================================================ */
-/* ============================================================
    6b. STATUS E MODAL DO PDF
    (o PDF é mostrado dentro do app, num modal, porque o download
-   direto não aparece no app do celular, que é um WebView)
-============================================================ */
+   direto nem sempre aparece no app do celular)
+   ============================================================ */
 function mostrarStatusPdf(msg) {
     const st = el('pdf_status');
     if (st) st.textContent = msg || '';
@@ -253,16 +252,14 @@ function mostrarStatusPdf(msg) {
 function abrirModalPdf() {
     const modal = el('modal_pdf');
     const viewer = el('pdf_viewer');
-    const btnCompartilhar = el('pdf_compartilhar');
+    const resumo = el('pdf_resumo');
     if (!modal || !viewer || !pdfBlobUrl) return;
     viewer.src = pdfBlobUrl;
-    // O botão COMPARTILHAR só aparece quando o aparelho suporta
-    // compartilhar arquivos (é o caminho que funciona no celular).
-    if (btnCompartilhar) {
-        const arquivo = new File([pdfBlob], pdfNomeArquivo, { type: 'application/pdf' });
-        const podeCompartilhar = !!(navigator.canShare && navigator.canShare({ files: [arquivo] }));
-        btnCompartilhar.style.display = podeCompartilhar ? '' : 'none';
-    }
+    // O botão COMPARTILHAR fica SEMPRE visível. Se o aparelho não
+    // suportar compartilhar, o clique avisa e indica o BAIXAR
+    // (antes o botão era escondido aqui quando o canShare falhava,
+    // e no navegador de teste ele sumia do modal).
+    if (resumo) resumo.textContent = pdfResumo || '';
     modal.classList.remove('hide');
 }
 
@@ -273,10 +270,28 @@ function fecharModalPdf() {
     if (viewer) viewer.removeAttribute('src');
     if (pdfBlobUrl) { URL.revokeObjectURL(pdfBlobUrl); pdfBlobUrl = null; }
     pdfBlob = null;
+    pdfResumo = '';
 }
 
-function baixarPdfAtual() {
-    if (!pdfBlobUrl) return;
+async function baixarPdfAtual() {
+    if (!pdfBlob) return;
+    // 1) App Capacitor com os plugins: salva no aparelho e abre o PDF.
+    if (window.Capacitor?.isNativePlatform() && Filesystem && FileOpener) {
+        try {
+            const base64 = await blobParaBase64(pdfBlob);
+            const result = await Filesystem.writeFile({
+                path: pdfNomeArquivo,
+                data: base64,
+                directory: 'CACHE'
+            });
+            await FileOpener.open({ filePath: result.uri, contentType: 'application/pdf' });
+            return;
+        } catch (e) {
+            console.warn('Download nativo falhou, caindo para o download do navegador:', e);
+        }
+    }
+    // 2) Navegador / WebView sem os plugins: download pelo link.
+    if (!pdfBlobUrl) pdfBlobUrl = URL.createObjectURL(pdfBlob);
     const a = document.createElement('a');
     a.href = pdfBlobUrl;
     a.download = pdfNomeArquivo;
@@ -287,16 +302,40 @@ function baixarPdfAtual() {
 
 async function compartilharPdfAtual() {
     if (!pdfBlob) return;
+    // 1) App Capacitor com o plugin Share: salva e compartilha o arquivo.
+    if (window.Capacitor?.isNativePlatform() && Share && Filesystem) {
+        try {
+            const base64 = await blobParaBase64(pdfBlob);
+            const result = await Filesystem.writeFile({
+                path: pdfNomeArquivo,
+                data: base64,
+                directory: 'CACHE'
+            });
+            await Share.share({
+                title: 'Relatório de Validades',
+                url: result.uri,
+                dialogTitle: 'Compartilhar PDF'
+            });
+            return;
+        } catch (e) {
+            console.warn('Compartilhar via Capacitor falhou, tentando Web Share:', e);
+        }
+    }
+    // 2) Web Share API com arquivo (Chrome/Android).
     const arquivo = new File([pdfBlob], pdfNomeArquivo, { type: 'application/pdf' });
     if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
         try {
             await navigator.share({ files: [arquivo], title: 'Relatório de Validades' });
             return;
         } catch (e) {
-            // Usuário cancelou ou o compartilhamento falhou: cai para o download.
+            // Usuário cancelou: volta ao modal sem mensagem.
+            if (e && e.name === 'AbortError') return;
+            console.warn('Web Share falhou:', e);
         }
     }
-    baixarPdfAtual();
+    // 3) Sem compartilhamento disponível neste aparelho/navegador:
+    // avisa na tela em vez de esconder o botão.
+    mostrarStatusPdf('Compartilhar não disponível aqui — use o botão BAIXAR.');
 }
 
 function blobParaBase64(blob) {
@@ -310,11 +349,13 @@ function blobParaBase64(blob) {
 
 /* ============================================================
    7. GERAÇÃO DE PDF
-============================================================ */
+   (jsPDF nativo, sem html2canvas: o relatório é desenhado
+   como texto, por isso o PDF sai com conteúdo e gera rápido)
+   ============================================================ */
 async function gerarPDF() {
     const btn = el('imprimir_pdf');
 
-    if (typeof html2pdf === 'undefined') {
+    if (!window.jspdf || !window.jspdf.jsPDF) {
         mostrarStatusPdf('Biblioteca PDF não carregada. Feche e abra o app novamente.');
         return;
     }
@@ -328,12 +369,6 @@ async function gerarPDF() {
     if (btn) { btn.innerText = 'GERANDO...'; btn.disabled = true; }
     mostrarStatusPdf('Gerando PDF...');
 
-    // O relatório precisa estar ANEXADO ao documento para o html2canvas
-    // conseguir medir e desenhar o conteúdo. Um nó solto (createElement
-    // sem append) não tem layout: o PDF saía em branco ou dava erro.
-    const containerPdf = document.createElement('div');
-    containerPdf.style.cssText = 'position:fixed; left:-10000px; top:0; width:794px; background:#ffffff; padding:20px;';
-
     try {
         const snap = await getDocs(query(collection(db, "usuarios", userSessao.nome, "validades"), orderBy("validade", "asc")));
         if (snap.empty) {
@@ -341,63 +376,45 @@ async function gerarPDF() {
             return;
         }
 
-        let linhasHtml = "";
+        const itens = [];
+        let totalQtd = 0;
         snap.forEach(d => {
             const item = d.data();
-            linhasHtml += `
-                <tr>
-                    <td style="border:1px solid #ccc; padding:8px;">${item.nome}</td>
-                    <td style="border:1px solid #ccc; padding:8px; text-align:center;">${item.quantidade}</td>
-                    <td style="border:1px solid #ccc; padding:8px; text-align:center;">${item.validade.split('-').reverse().join('/')}</td>
-                </tr>`;
+            itens.push(item);
+            totalQtd += Number(item.quantidade) || 0;
         });
 
-        containerPdf.innerHTML = `
-            <div style="text-align:center; margin-bottom:20px;">
-                <h2 style="margin:0;">Distribuidora Francisco Ikeda</h2>
-                <h3 style="margin:0;">Relatório de Validades - ${userSessao.nome.toUpperCase()}</h3>
-                <p style="font-size:12px;">Gerado em: ${new Date().toLocaleString()}</p>
-            </div>
-            <table style="width:100%; border-collapse:collapse;">
-                <thead>
-                    <tr style="background:#f2f2f2;">
-                        <th style="border:1px solid #ccc; padding:8px;">Produto</th>
-                        <th style="border:1px solid #ccc; padding:8px;">Qtd</th>
-                        <th style="border:1px solid #ccc; padding:8px;">Vencimento</th>
-                    </tr>
-                </thead>
-                <tbody>${linhasHtml}</tbody>
-            </table>
-        `;
-
-        // Anexa fora da tela (invisível, mas com layout) antes de renderizar.
-        document.body.appendChild(containerPdf);
-
         const nomeArquivo = `Validades_${userSessao.nome}.pdf`;
-        const opt = {
-            margin: 10,
-            filename: nomeArquivo,
-            html2canvas: { scale: 2 },
-            jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
-        };
+        const blob = montarPdfValidades({
+            usuario: userSessao.nome,
+            itens: itens,
+            totalQtd: totalQtd
+        });
 
-        const blob = await html2pdf().set(opt).from(containerPdf).outputPdf('blob');
+        pdfResumo = itens.length + (itens.length === 1 ? ' item' : ' itens')
+            + ' • Total ' + totalQtd + ' unidades • Gerado em '
+            + new Date().toLocaleString('pt-BR');
 
+        // Entrega: tenta abrir direto no app (Capacitor com os
+        // plugins) e, se não existir ou falhar, mostra o PDF no
+        // modal dentro do app, com COMPARTILHAR e BAIXAR.
+        let entregueNativo = false;
         if (window.Capacitor?.isNativePlatform() && Filesystem && FileOpener) {
-            const base64 = await blobParaBase64(blob);
-            const result = await Filesystem.writeFile({
-                path: nomeArquivo,
-                data: base64,
-                directory: 'CACHE'
-            });
-            await FileOpener.open({ filePath: result.uri, contentType: 'application/pdf' });
-            mostrarStatusPdf('PDF aberto!');
-        } else {
-            // Navegador e app do celular (WebView): mostra o PDF dentro do
-            // app, num modal. O download direto (.save) não aparece no
-            // WebView, por isso o modal tem COMPARTILHAR (abre a tela de
-            // compartilhar do Android: WhatsApp, Arquivos, imprimir...)
-            // e BAIXAR (funciona no navegador do computador).
+            try {
+                const base64 = await blobParaBase64(blob);
+                const result = await Filesystem.writeFile({
+                    path: nomeArquivo,
+                    data: base64,
+                    directory: 'CACHE'
+                });
+                await FileOpener.open({ filePath: result.uri, contentType: 'application/pdf' });
+                mostrarStatusPdf('PDF aberto!');
+                entregueNativo = true;
+            } catch (e) {
+                console.warn('Abertura nativa falhou, caindo para o modal:', e);
+            }
+        }
+        if (!entregueNativo) {
             pdfBlob = blob;
             pdfNomeArquivo = nomeArquivo;
             if (pdfBlobUrl) URL.revokeObjectURL(pdfBlobUrl);
@@ -409,9 +426,121 @@ async function gerarPDF() {
         console.error(err);
         mostrarStatusPdf('Erro ao gerar PDF. Tente novamente.');
     } finally {
-        containerPdf.remove();
         if (btn) { btn.innerText = 'BAIXAR PDF'; btn.disabled = false; }
     }
+}
+
+/* Desenha o relatório com a API de texto do jsPDF (sem canvas,
+   sem print de tela): o PDF tem texto de verdade, gera em menos
+   de 1 s e funciona em qualquer navegador/WebView. */
+function montarPdfValidades(dados) {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+
+    const margem = 14;                 // margem esquerda/direita
+    const largura = 210 - margem * 2;  // 182 mm
+    const rodapeY = 287;
+    const fimPagina = 277;             // y máximo do conteúdo
+
+    // Colunas: Produto | Qtd | Vencimento
+    const colProduto = { x: margem, w: 118 };
+    const colQtd = { x: margem + 118, w: 20 };
+    const colVenc = { x: margem + 138, w: 44 };
+
+    const hoje = new Date();
+    hoje.setHours(0, 0, 0, 0);
+    const dataHora = new Date().toLocaleString('pt-BR');
+
+    // jsPDF (fonte helvetica) só cobre o Latin-1: tira qualquer
+    // caractere fora dessa faixa para não sair símbolo estranho.
+    const txt = s => String(s == null ? '' : s).replace(/[^\x20-\xFF]/g, '');
+
+    function desenharCabecalhoTabela(y) {
+        doc.setFillColor(242, 242, 242);
+        doc.setDrawColor(204, 204, 204);
+        doc.rect(margem, y, largura, 8, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(11);
+        doc.setTextColor(0, 0, 0);
+        doc.text('Produto', colProduto.x + 2, y + 5.5);
+        doc.text('Qtd', colQtd.x + colQtd.w / 2, y + 5.5, { align: 'center' });
+        doc.text('Vencimento', colVenc.x + colVenc.w / 2, y + 5.5, { align: 'center' });
+        return y + 8;
+    }
+
+    // --- Cabeçalho do relatório ---
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(16);
+    doc.text(txt('Distribuidora Francisco Ikeda'), 105, 18, { align: 'center' });
+    doc.setFontSize(12);
+    doc.text(txt('Relatório de Validades - ' + String(dados.usuario).toUpperCase()), 105, 26, { align: 'center' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.setTextColor(100, 100, 100);
+    doc.text(txt('Gerado em: ' + dataHora), 105, 32, { align: 'center' });
+    doc.setTextColor(0, 0, 0);
+    doc.setDrawColor(180, 180, 180);
+    doc.line(margem, 36, 210 - margem, 36);
+
+    // --- Tabela ---
+    let y = desenharCabecalhoTabela(40);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+
+    dados.itens.forEach(item => {
+        const nome = txt(item.nome);
+        const qtd = txt(item.quantidade);
+        const venc = txt(String(item.validade || '').split('-').reverse().join('/'));
+        const linhas = doc.splitTextToSize(nome, colProduto.w - 4);
+        const alturaLinha = Math.max(8, linhas.length * 5 + 3);
+
+        if (y + alturaLinha > fimPagina) {
+            doc.addPage();
+            y = desenharCabecalhoTabela(15);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(10);
+        }
+
+        const dataVal = new Date(String(item.validade || '') + 'T12:00:00');
+        const vencido = !isNaN(dataVal) && dataVal < hoje;
+
+        doc.setDrawColor(204, 204, 204);
+        doc.setFillColor(255, 255, 255);
+        doc.rect(colProduto.x, y, colProduto.w, alturaLinha, 'S');
+        doc.rect(colQtd.x, y, colQtd.w, alturaLinha, 'S');
+        doc.rect(colVenc.x, y, colVenc.w, alturaLinha, 'S');
+
+        doc.setTextColor(0, 0, 0);
+        doc.text(linhas, colProduto.x + 2, y + 5.5);
+        doc.text(qtd, colQtd.x + colQtd.w / 2, y + 5.5, { align: 'center' });
+        if (vencido) doc.setTextColor(200, 0, 0);
+        doc.text(venc, colVenc.x + colVenc.w / 2, y + 5.5, { align: 'center' });
+        doc.setTextColor(0, 0, 0);
+
+        y += alturaLinha;
+    });
+
+    // --- Total ---
+    if (y + 10 > fimPagina) {
+        doc.addPage();
+        y = 15;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.text(txt('TOTAL DE ITENS: ' + dados.totalQtd), margem, y + 7);
+
+    // --- Rodapé com número da página ---
+    const totalPaginas = doc.getNumberOfPages();
+    for (let i = 1; i <= totalPaginas; i++) {
+        doc.setPage(i);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.setTextColor(120, 120, 120);
+        doc.text(txt('Página ' + i + ' de ' + totalPaginas), 105, rodapeY, { align: 'center' });
+    }
+    doc.setTextColor(0, 0, 0);
+
+    return doc.output('blob');
 }
 
 /* ============================================================
