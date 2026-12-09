@@ -477,13 +477,31 @@ class CPEWeb:
                     break
         if not selecionado:
             raise ErroCPEWeb("não achei o seletor de tipo PLU na página")
-        # Campo de busca pelo nome exato (txtBusca): o primeiro input de
-        # texto genérico da página pode ser outro campo.
-        campos = p.locator('input[name="txtBusca"]:visible')
+        # Campo de busca: o nome HTML do ASP.NET vem "mangled"
+        # (ex.: ctl00$...$txtBusca), então o seletor exato
+        # name="txtBusca" não casa nada — na run #4 o robô caiu no
+        # primeiro input de texto genérico (campo errado), a busca foi
+        # vazia e a página devolveu "Apenas números devem ser
+        # digitados!". Casar pelo SUFIXO do nome.
+        campos = p.locator('input[name$="txtBusca"]:visible')
         busca = (campos.first if campos.count() > 0
                  else p.locator('input[type="text"]:visible').first)
+        # Trocar o Tipo pode disparar postback e limpar o campo: esperar
+        # assentar antes de digitar.
+        time.sleep(1)
         busca.fill("")
         busca.fill(plu)
+        # Confere o que realmente ficou no campo: se não for o PLU, o
+        # campo está errado ou foi limpo — falhar alto em vez de buscar
+        # vazio e receber "Apenas números devem ser digitados!".
+        try:
+            valor = busca.input_value(timeout=5000)
+        except Exception:
+            valor = None
+        if valor != plu:
+            raise ErroCPEWeb(
+                f"campo de busca com valor inesperado: {valor!r} "
+                f"(esperado {plu!r})")
         # Botão Buscar pelo texto/valor exato: o primeiro submit genérico
         # da página pode ser o "×" de limpar, que não dispara a busca.
         botoes = p.locator('input[value="Buscar"]:visible, '
@@ -505,6 +523,15 @@ class CPEWeb:
                     "estoque183": 0, "preco183": 0.0,
                     "fora_de_linha": True}
         if not tem_grade:
+            if not getattr(self, "_debug_form_logado", False):
+                try:
+                    html = p.locator("form").first.inner_html(
+                        timeout=5000) or ""
+                    log("    HTML do form (primeiros 2000 chars): "
+                        + repr(html[:2000]))
+                except Exception as e:
+                    log(f"    não consegui ler o HTML do form ({e})")
+                self._debug_form_logado = True
             raise ErroCPEWeb(
                 "grade de resultado não apareceu; trecho: "
                 + repr(texto[:200]))
