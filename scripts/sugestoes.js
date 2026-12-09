@@ -40,17 +40,37 @@ export function anexarSugestoes(input, obterNomes, recarregar) {
         dropdown.classList.add('hide');
     }
 
+    // A lista aceita string ("Nome") ou objeto ({ nome, imagem }).
+    // Com imagem, a opção mostra uma miniatura à esquerda do nome.
     function renderizar(lista, termo) {
         const t = normalizar(termo);
-        const unicos = [...new Set((lista || []).filter(Boolean))];
-        const filtrados = t ? unicos.filter(n => normalizar(n).includes(t)) : unicos;
+        const itens = (lista || []).filter(Boolean).map(item => (
+            typeof item === 'string'
+                ? { nome: item, imagem: '' }
+                : { nome: item.nome || '', imagem: item.imagem || '' }
+        )).filter(item => item.nome);
+        const vistos = new Set();
+        const unicos = [];
+        for (const item of itens) {
+            const chave = normalizar(item.nome);
+            if (!chave || vistos.has(chave)) continue;
+            vistos.add(chave);
+            unicos.push(item);
+        }
+        const filtrados = t ? unicos.filter(item => normalizar(item.nome).includes(t)) : unicos;
         const mostrar = filtrados.slice(0, MAX_OPCOES);
 
         let html = '';
         if (mostrar.length === 0) {
             html = '<div class="opcao_sugestao aviso" data-acao="vazio">Nenhum produto encontrado.</div>';
         } else {
-            html = mostrar.map(n => `<div class="opcao_sugestao" data-nome="${escaparHtml(n)}">${escaparHtml(n)}</div>`).join('');
+            html = mostrar.map(item => {
+                const nome = escaparHtml(item.nome);
+                if (!item.imagem) {
+                    return `<div class="opcao_sugestao" data-nome="${nome}"><span class="nome_sugestao">${nome}</span></div>`;
+                }
+                return `<div class="opcao_sugestao com_foto" data-nome="${nome}"><img class="thumb_sugestao" src="${escaparHtml(item.imagem)}" alt="" loading="lazy" onerror="this.style.display='none'"><span class="nome_sugestao">${nome}</span></div>`;
+            }).join('');
             if (filtrados.length > MAX_OPCOES) {
                 html += `<div class="opcao_sugestao mais">… e mais ${filtrados.length - MAX_OPCOES} — continue digitando para filtrar</div>`;
             }
