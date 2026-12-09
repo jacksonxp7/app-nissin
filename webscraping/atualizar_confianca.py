@@ -432,7 +432,9 @@ class CPEWeb:
         for tentativa in (1, 2):
             try:
                 return self._consultar_uma_vez(plu)
-            except ErroCPEWeb as e:
+            except Exception as e:
+                # ErroCPEWeb ou timeout do Playwright (ex.: página lenta):
+                # tenta de novo uma vez antes de desistir deste PLU.
                 ultimo_erro = e
                 if tentativa == 1:
                     log(f"    PLU {plu}: tentativa 1 falhou ({e}); de novo")
@@ -482,8 +484,16 @@ class CPEWeb:
                   'button:has-text("Buscar"):visible, '
                   'button:has-text("Pesquisar"):visible, '
                   'button[type="submit"]:visible').first.click()
+        # A busca é assíncrona (postback AJAX/UpdatePanel): a grade com o
+        # cabeçalho LOJA já existe vazia antes da busca, então esperar a
+        # tabela não prova nada — o robô lia a grade vazia e falhava em
+        # todos os PLUs ("grade sem linhas das lojas 175/183"). Esperar o
+        # resultado chegar de fato: uma célula com a loja 175/183, ou o
+        # texto "fora de linha".
         try:
-            p.wait_for_selector("table:has-text('LOJA')", timeout=60000)
+            p.wait_for_selector(
+                "td:text-is('175'), td:text-is('183'), "
+                "text=/fora de linha/i", timeout=30000)
             tem_grade = True
         except Exception:
             tem_grade = False
@@ -627,7 +637,10 @@ def main():
                         estoque[sku] = r
                         if r.get("fora_de_linha"):
                             resumo["cpeweb"]["fora_de_linha"].append(sku)
-                    except ErroCPEWeb as e:
+                    except Exception as e:
+                        # ErroCPEWeb ou timeout do Playwright: registra a
+                        # falha deste PLU e segue — uma página lenta não
+                        # pode abortar a rodada inteira.
                         resumo["cpeweb"]["falhas"].append(
                             {"sku": sku, "erro": str(e)})
                         log(f"    PLU {sku}: FALHOU ({e})")
