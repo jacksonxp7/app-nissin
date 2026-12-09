@@ -1,9 +1,9 @@
 import { header } from './header.js';
 import { verificar_login, pushvalidade } from './login.js';
-import { abastecer_screen } from './abastecimento.js';
+import { abastecer_screen } from './abastecimento.js?v=1';
 import { rodarEstoqueCompleto } from './estoque.js';
 import { rodarEstoqueConfianca } from './estoque-confianca.js';
-import { validadesfunc } from './validade.js?v=1';
+import { validadesfunc } from './validade.js?v=2';
 import { rodarDashboard } from './dashboard.js';
 import { giro_vendas_screen } from './giro.js';
 import { configs_screen } from './configs.js';
