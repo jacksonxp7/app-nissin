@@ -29,6 +29,13 @@ let pdfResumo = '';
 
 /* Nomes dos produtos para o dropdown de sugestões (seção 3) */
 let nomesSugestoes = [];
+let validadesCarregadas = []; // validades do usuário, para a pesquisa filtrar sem buscar de novo
+
+/* Minúsculas sem acento e sem espaços duplos, para comparar
+   nomes dos dois estoques e para a pesquisa da lista. */
+function normalizarNome(s) {
+    return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+}
 let pdfItens = [];       // itens do relatório, para a tabela HTML do modal
 let pdfTotalQtd = 0;
 let pdfTextoRelatorio = ''; // texto simples do relatório, para copiar
@@ -57,12 +64,16 @@ export function validadesfunc() {
     carregarSugestoesParaValidade();
     carregarValidades();
 
+    // Pesquisa dentro da lista de validades (seção 5): filtra sem buscar de novo.
+    const inputPesquisa = el('pesquisar_validade');
+    if (inputPesquisa) inputPesquisa.addEventListener('input', () => renderizarValidades());
+
     // Dropdown próprio de sugestões (o popup do <datalist> não abre no WebView do celular).
     // Se a lista estiver vazia ao focar, o dropdown recarrega sozinho.
     anexarSugestoes(
         el('add_item_validade'),
         () => (nomesSugestoes.length ? nomesSugestoes : null),
-        async () => { await carregarSugestoesParaValidade(); returnnomesSugestoes; }
+        async () => { await carregarSugestoesParaValidade(); return nomesSugestoes; }
         );
 }
 
@@ -104,8 +115,35 @@ async function carregarSugestoesParaValidade() {
             });
         }
 
-        // Remove duplicatas, guarda para o dropdown e preenche o datalist
-        const unicos = [...new Set(nomesEncontrados)];
+        // Confiança: soma os produtos da aba Estoque Confiança
+        // (coleção 'confianca'), que não existem no estoque
+        // normal — sem eles, vários itens do Confiança não
+        // apareciam na lista de validades. Inclui todas as
+        // marcas, mesmo as ocultas na aba Estoque.
+        try {
+            const confSnap = await getDocs(collection(db, 'confianca'));
+            for (const catDoc of confSnap.docs) {
+                const itensSnap = await getDocs(collection(db, 'confianca', catDoc.id, 'itens'));
+                itensSnap.forEach(docItem => {
+                    const data = docItem.data();
+                    if (data.nome) nomesEncontrados.push(data.nome);
+                });
+            }
+        } catch (e) {
+            console.warn('Não foi possível carregar nomes do Confiança:', e);
+        }
+
+        // Remove duplicatas (mesmo nome com maiúsculas ou acentos
+        // diferentes conta uma vez só), guarda para o dropdown e
+        // preenche o datalist
+        const vistos = new Set();
+        const unicos = [];
+        for (const nome of nomesEncontrados) {
+            const chave = normalizarNome(nome);
+            if (!chave || vistos.has(chave)) continue;
+            vistos.add(chave);
+            unicos.push(nome);
+        }
         nomesSugestoes = unicos;
         datalist.innerHTML = unicos.map(nome => `<option value="${nome}">`).join('');
         return nomesSugestoes;
@@ -153,6 +191,21 @@ async function adicionarValidade() {
             }
         }
     } catch (e) { console.warn("Imagem não encontrada."); }
+
+    // Se não achou no estoque normal, procura no Confiança.
+    if (!imagemEncontrada) {
+        try {
+            const confSnap = await getDocs(collection(db, 'confianca'));
+            for (const catDoc of confSnap.docs) {
+                const itensSnap = await getDocs(collection(db, 'confianca', catDoc.id, 'itens'));
+                const itemMatch = itensSnap.docs.find(d => (d.data().nome || '').toLowerCase() === nome.toLowerCase());
+                if (itemMatch) {
+                    imagemEncontrada = itemMatch.data().imagem || "";
+                    break;
+                }
+            }
+        } catch (e) { console.warn("Imagem não encontrada no Confiança."); }
+    }
 
     const idUnico = String(Date.now());
     const registro = {
@@ -204,41 +257,63 @@ async function carregarValidades() {
         const q = query(collection(db, "usuarios", userSessao.nome, "validades"), orderBy("validade", "asc"));
         const snap = await getDocs(q);
 
-        tbody.innerHTML = '';
-        const hoje = new Date();
-        hoje.setHours(0, 0, 0, 0);
-
-        if (snap.empty) {
-            tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:20px; color:gray;">Nenhuma validade cadastrada.</td></tr>';
-            return;
-        }
-
-        snap.forEach(docSnap => {
-            const item = docSnap.data();
-            const dataVal = new Date(item.validade + 'T12:00:00');
-            const dias = Math.ceil((dataVal - hoje) / 86400000);
-
-            const tr = document.createElement('tr');
-            
-            if (dias < 0) tr.style.backgroundColor = '#ffcccc'; // Vencido
-            else if (dias <= 7) tr.style.backgroundColor = '#fff3cd'; // Alerta crítico
-
-            tr.ondblclick = () => removerValidade(item.id, item.nome);
-
-            tr.innerHTML = `
-                <td style="padding:12px; border-bottom:1px solid #eee;">${item.nome}</td>
-                <td style="text-align:center;">${item.quantidade}</td>
-                <td style="text-align:center;">${item.validade.split('-').reverse().join('/')}</td>
-                <td style="text-align:center; font-weight:bold; color:${dias < 0 ? 'red' : 'inherit'}">
-                    ${dias < 0 ? 'VENCIDO' : dias + ' dias'}
-                </td>
-            `;
-            tbody.appendChild(tr);
-        });
+        // Guarda a lista e desenha (aplicando a pesquisa, se houver).
+        validadesCarregadas = snap.docs.map(docSnap => docSnap.data());
+        renderizarValidades();
     } catch (err) {
         tbody.innerHTML = '<tr><td colspan="4" style="color:red;">Erro ao carregar dados.</td></tr>';
         console.error(err);
     }
+}
+
+/* Desenha a lista de validades aplicando o filtro do campo de
+   pesquisa (se houver texto). A pesquisa não busca de novo:
+   filtra a lista já carregada, por nome, sem acento. */
+function renderizarValidades() {
+    const tbody = el('tbody_vldd');
+    if (!tbody) return;
+
+    const termo = normalizarNome(el('pesquisar_validade')?.value || '');
+    const lista = termo
+        ? validadesCarregadas.filter(item => normalizarNome(item.nome).includes(termo))
+        : validadesCarregadas;
+
+    tbody.innerHTML = '';
+
+    if (!validadesCarregadas.length) {
+        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:20px; color:gray;">Nenhuma validade cadastrada.</td></tr>';
+        return;
+    }
+
+    if (!lista.length) {
+        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:20px; color:gray;">Nenhuma validade encontrada para essa pesquisa.</td></tr>';
+        return;
+    }
+
+    const hoje = new Date();
+    hoje.setHours(0, 0, 0, 0);
+
+    lista.forEach(item => {
+        const dataVal = new Date(item.validade + 'T12:00:00');
+        const dias = Math.ceil((dataVal - hoje) / 86400000);
+
+        const tr = document.createElement('tr');
+
+        if (dias < 0) tr.style.backgroundColor = '#ffcccc'; // Vencido
+        else if (dias <= 7) tr.style.backgroundColor = '#fff3cd'; // Alerta crítico
+
+        tr.ondblclick = () => removerValidade(item.id, item.nome);
+
+        tr.innerHTML = `
+            <td style="padding:12px; border-bottom:1px solid #eee;">${item.nome}</td>
+            <td style="text-align:center;">${item.quantidade}</td>
+            <td style="text-align:center;">${item.validade.split('-').reverse().join('/')}</td>
+            <td style="text-align:center; font-weight:bold; color:${dias < 0 ? 'red' : 'inherit'}">
+                ${dias < 0 ? 'VENCIDO' : dias + ' dias'}
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
 }
 
 /* ============================================================
