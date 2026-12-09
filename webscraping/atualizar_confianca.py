@@ -1,0 +1,757 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Atualização diária da aba "Estoque Confiança" do app IKEDA — GitHub Actions.
+
+Roda todo dia pelo workflow .github/workflows/atualizar-estoque-confianca.yml:
+  1) lê todos os docs da coleção `confianca` no Firestore — a lista de SKUs
+     vem de lá em tempo de execução, nada de SKU fixo no código;
+  2) raspa o site da Confiança (16 buscas) — nome, preço, foto, disponibilidade;
+  3) consulta o CPEweb com Playwright (login com CPEWEB_USER / CPEWEB_PASS,
+     que vêm dos Secrets do repo) — estoque e preço nas lojas 175 e 183,
+     um PLU por vez;
+  4) grava no Firestore só os campos que mudaram (PATCH com updateMask);
+  5) grava atualizar-resumo.json com o resumo da corrida.
+
+Uso local (para testar antes de subir):
+  CPEWEB_USER=... CPEWEB_PASS=... python3 webscraping/atualizar_confianca.py [--dry-run]
+
+  --dry-run  só mostra o que mudaria, não grava nada no Firestore.
+
+Nenhuma credencial vai para o código nem para os logs: a senha do CPEweb vem
+de variável de ambiente e a apiKey do Firebase é lida de scripts/firebase.js
+(que já é pública no repo) sem nunca ser impressa.
+"""
+
+import argparse
+import json
+import os
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+
+import requests
+from bs4 import BeautifulSoup
+
+PROJETO = "ikeda-e5dae"
+FIRESTORE_BASE = (
+    f"https://firestore.googleapis.com/v1/projects/{PROJETO}"
+    "/databases/(default)/documents"
+)
+SITE_BASE = "https://www.confianca.com.br"
+CPEWEB_BASE = "https://webapp.confianca.com.br/cpeweb"
+CONSULTA_URL = CPEWEB_BASE + "/cpedescriprod.aspx"
+LOGIN_URL = CPEWEB_BASE + "/"
+
+# Buscas do site da Confiança (mesmas usadas na raspagem de 06-07/12/2026).
+BUSCAS = ["nissin", "bifum", "ferrero", "kinder", "m&m", "snickers", "fini",
+          "santa helena", "ajinomoto", "sazon", "ami", "mid", "ingleza",
+          "arcor", "marilan", "twix"]
+LOJAS = ("175", "183")
+SLEEP_CPEWEB = 0.5          # pausa entre consultas no CPEweb (ser educado)
+LIMITE_FALHAS_CPEWEB = 0.10  # aborta com erro se >10% das consultas falharem
+COBERTURA_MINIMA_SITE = 0.50  # aborta se o site cobrir <50% dos SKUs
+
+# Categorias conhecidas — SÓ como fallback se a consulta por grupo de coleções
+# no Firestore falhar. A lista de SKUs sempre vem do Firestore em execução.
+CATEGORIAS_FALLBACK = ["ajinomoto", "arcor", "bifum", "ferrero", "fini",
+                       "ingleza", "kinder", "m&m", "marilan", "mid", "nissin",
+                       "santa helena", "sazon", "snickers", "twix"]
+
+UA_CHROME = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+             "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+
+
+def log(msg):
+    print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+# --------------------------------------------------------------------------
+# Utilidades de parsing
+# --------------------------------------------------------------------------
+def parse_numero_br(valor):
+    """Converte número brasileiro em float: "1.639"->1639, "3,25"->3.25,
+    "1.234,56"->1234.56, "R$ 3,25"->3.25. Retorna None se não der."""
+    if valor is None:
+        return None
+    s = re.sub(r"[^\d,.\-]", "", str(valor).strip())
+    if not s:
+        return None
+    if "," in s:
+        s = s.replace(".", "").replace(",", ".")
+    else:
+        s = s.replace(".", "")
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def fmt_preco(valor_float):
+    """float -> string de preço do Firestore, ex.: 3.47 -> "3,47"."""
+    return f"{float(valor_float):.2f}".replace(".", ",")
+
+
+def extrair_sku(href):
+    """SKU é o código numérico no fim da URL do produto."""
+    path = urllib.parse.urlparse(href).path.rstrip("/")
+    m = re.search(r"(\d{4,})$", path)
+    return m.group(1) if m else None
+
+
+def normalizar_imagem(src):
+    """Deixa a URL da imagem absoluta e corrige a barra dupla conhecida."""
+    if not src:
+        return None
+    if src.startswith("//"):
+        src = "https:" + src
+    elif src.startswith("/"):
+        src = SITE_BASE + src
+    src = src.replace("?source=/file//", "?source=/file/")
+    return src
+
+
+def fv(fields, name):
+    """Extrai valor simples de um campo Firestore (formato REST)."""
+    f = fields.get(name)
+    if not f:
+        return None
+    if "stringValue" in f:
+        return f["stringValue"]
+    if "booleanValue" in f:
+        return f["booleanValue"]
+    if "integerValue" in f:
+        return int(f["integerValue"])
+    if "doubleValue" in f:
+        return float(f["doubleValue"])
+    return f
+
+
+# --------------------------------------------------------------------------
+# Firebase / Firestore (REST, mesmo padrão do update_confianca_estoque.py)
+# --------------------------------------------------------------------------
+def obter_api_key():
+    """Lê a apiKey de scripts/firebase.js no checkout do repo (ou do GitHub
+    se o arquivo não existir). Nunca imprime o valor."""
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    caminho = os.path.join(raiz, "scripts", "firebase.js")
+    if os.path.exists(caminho):
+        with open(caminho, encoding="utf-8") as f:
+            texto = f.read()
+    else:
+        url = ("https://raw.githubusercontent.com/jacksonxp7/app-nissin"
+               "/main/scripts/firebase.js")
+        with urllib.request.urlopen(url, timeout=30) as r:
+            texto = r.read().decode("utf-8")
+    m = re.search(r'apiKey:\s*"([^"]+)"', texto)
+    if not m:
+        raise RuntimeError("apiKey não encontrada em scripts/firebase.js")
+    return m.group(1)
+
+
+def listar_docs_confianca(key):
+    """Lista todos os docs de confianca/{categoria}/itens via consulta de
+    grupo de coleções (toda coleção "itens" abaixo de "confianca").
+    Retorna dict sku -> {"categoria", "id", "fields"}."""
+    url = FIRESTORE_BASE + ":runQuery?key=" + key
+    prefixo = f"projects/{PROJETO}/databases/(default)/documents/confianca/"
+    docs = {}
+    offset = 0
+    while True:
+        corpo = {
+            "structuredQuery": {
+                "from": [{"collectionId": "itens", "allDescendants": True}],
+                "where": {"compositeFilter": {"op": "AND", "filters": [
+                    {"fieldFilter": {"field": {"fieldPath": "__name__"},
+                                     "op": "GREATER_THAN_OR_EQUAL",
+                                     "value": {"referenceValue": prefixo}}},
+                    {"fieldFilter": {"field": {"fieldPath": "__name__"},
+                                     "op": "LESS_THAN",
+                                     "value": {"referenceValue": prefixo[:-1] + "0"}}},
+                ]}},
+                "orderBy": [{"field": {"fieldPath": "__name__"},
+                             "direction": "ASCENDING"}],
+                "limit": 500,
+                "offset": offset,
+            }
+        }
+        req = urllib.request.Request(
+            url, data=json.dumps(corpo).encode(),
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=60) as r:
+            resp = json.load(r)
+        if isinstance(resp, dict):
+            resp = [resp]
+        achados = 0
+        for item in resp:
+            doc = item.get("document")
+            if not doc:
+                continue
+            achados += 1
+            partes = doc["name"].split("/")
+            # .../documents/confianca/{categoria}/itens/{id}
+            categoria = partes[-3]
+            doc_id = partes[-1]
+            sku = fv(doc.get("fields", {}), "sku")
+            if sku:
+                docs[str(sku)] = {"categoria": categoria, "id": doc_id,
+                                  "fields": doc.get("fields", {})}
+        if achados < 500:
+            break
+        offset += achados
+    return docs
+
+
+def listar_docs_por_categoria(key):
+    """Fallback: lista categoria por categoria (nomes conhecidos)."""
+    docs = {}
+    for cat in CATEGORIAS_FALLBACK:
+        url = (f"{FIRESTORE_BASE}/confianca/{urllib.parse.quote(cat, safe='')}"
+               f"/itens?pageSize=300&key={key}")
+        with urllib.request.urlopen(url, timeout=30) as r:
+            d = json.load(r)
+        for doc in d.get("documents", []):
+            doc_id = doc["name"].split("/")[-1]
+            sku = fv(doc.get("fields", {}), "sku")
+            if sku:
+                docs[str(sku)] = {"categoria": cat, "id": doc_id,
+                                  "fields": doc.get("fields", {})}
+    return docs
+
+
+def patch_doc(key, categoria, doc_id, updates, masks):
+    """PATCH com updateMask — grava só os campos que mudaram."""
+    q = "&".join(f"updateMask.fieldPaths={m}" for m in masks)
+    url = (f"{FIRESTORE_BASE}/confianca/{urllib.parse.quote(categoria, safe='')}"
+           f"/itens/{urllib.parse.quote(doc_id, safe='')}?{q}&key={key}")
+    payload = json.dumps({"fields": updates}).encode()
+    req = urllib.request.Request(url, data=payload, method="PATCH",
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        r.read()
+
+
+def ler_doc(key, categoria, doc_id):
+    url = (f"{FIRESTORE_BASE}/confianca/{urllib.parse.quote(categoria, safe='')}"
+           f"/itens/{urllib.parse.quote(doc_id, safe='')}?key={key}")
+    with urllib.request.urlopen(url, timeout=30) as r:
+        return json.load(r)
+
+
+# --------------------------------------------------------------------------
+# Site da Confiança — raspagem das 16 buscas
+# --------------------------------------------------------------------------
+def parse_busca_html(html, busca):
+    """Extrai os produtos de uma página de busca do site.
+    Retorna dict sku -> {sku, nome, preco(float), imagem, disponivel, busca}."""
+    soup = BeautifulSoup(html, "html.parser")
+    achados = {}
+    ignorar = ("search", "busca", "carrinho", "checkout", "login", "categoria",
+               "minha-conta", "atendimento", "institucional")
+    for a in soup.find_all("a", href=True):
+        href = a["href"]
+        if any(x in href.lower() for x in ignorar):
+            continue
+        sku = extrair_sku(href)
+        if not sku or sku in achados:
+            continue
+        # Sobe até o cartão do produto: o ancestral mais próximo que tenha preço.
+        card = a
+        texto_card = ""
+        for _ in range(8):
+            card = card.parent
+            if card is None or getattr(card, "name", None) in ("body", "html"):
+                card = None
+                break
+            texto_card = card.get_text(" ", strip=True)
+            if "R$" in texto_card and len(texto_card) < 800:
+                break
+        if card is None or "R$" not in texto_card:
+            continue
+        preco = parse_preco_site(texto_card)
+        if preco is None:
+            continue
+        img = None
+        for tag in card.find_all("img", src=True):
+            if "ccstore" in tag["src"]:
+                img = normalizar_imagem(tag["src"])
+                break
+        if img is None:
+            tag = card.find("img", src=True)
+            if tag:
+                img = normalizar_imagem(tag["src"])
+        nome = (a.get_text(" ", strip=True) or "").strip()
+        if len(nome) < 4:
+            for sel in ("h1", "h2", "h3", "h4", "strong", "span"):
+                t = card.find(sel)
+                if t and len(t.get_text(" ", strip=True)) > 4:
+                    nome = t.get_text(" ", strip=True)
+                    break
+        nome = re.sub(r"\s+", " ", nome)
+        nome = re.sub(r"\s*R\$.*$", "", nome).strip()
+        if not nome:
+            continue
+        disponivel = "indispon" not in texto_card.lower()
+        achados[sku] = {"sku": sku, "nome": nome, "preco": preco,
+                        "imagem": img, "disponivel": disponivel,
+                        "busca": busca}
+    return achados
+
+
+def parse_preco_site(texto):
+    """Primeiro preço 'R$ X,XX' do texto — é o preço de venda (se houver
+    '(de R$ Y)' o de venda vem primeiro)."""
+    m = re.search(r"R\$\s*([\d.]+,\d{2})", texto)
+    if not m:
+        return None
+    return parse_numero_br(m.group(1))
+
+
+def url_busca(termo):
+    return (f"{SITE_BASE}/sorocaba/search?Ntt={urllib.parse.quote(termo)}"
+            "&Ns=product.analytics.factorQuantitySold30d|1")
+
+
+def proxima_pagina_url(html, url_atual):
+    """Link de próxima página, se existir (rel=next ou texto 'Próxima')."""
+    soup = BeautifulSoup(html, "html.parser")
+    a = soup.find("a", rel="next")
+    if a and a.get("href"):
+        return urllib.parse.urljoin(url_atual, a["href"])
+    for a in soup.find_all("a", href=True):
+        txt = (a.get_text() or "").strip().lower()
+        if txt in ("próxima", "proxima", "next", "›", "»", ">"):
+            return urllib.parse.urljoin(url_atual, a["href"])
+    return None
+
+
+def raspar_site_requests():
+    """Raspagem com requests+BeautifulSoup. Retorna None se alguma busca
+    falhar (HTTP != 200, bloqueio, erro de rede) — aí o chamador usa o
+    fallback com Playwright."""
+    sess = requests.Session()
+    sess.headers.update({"User-Agent": UA_CHROME,
+                         "Accept-Language": "pt-BR,pt;q=0.9",
+                         "Accept": "text/html,application/xhtml+xml"})
+    todos = {}
+    for busca in BUSCAS:
+        url = url_busca(busca)
+        for pagina_n in range(5):
+            try:
+                r = sess.get(url, timeout=30)
+            except Exception as e:
+                log(f"  [requests] busca '{busca}': erro de rede ({e})")
+                return None
+            if r.status_code != 200:
+                log(f"  [requests] busca '{busca}': HTTP {r.status_code}")
+                return None
+            antes = len(todos)
+            achados = parse_busca_html(r.text, busca)
+            log(f"  [requests] '{busca}' p{pagina_n + 1}: {len(achados)} produtos")
+            for sku, p in achados.items():
+                if sku not in todos:
+                    todos[sku] = p
+            proxima = proxima_pagina_url(r.text, url)
+            if not proxima or len(todos) == antes:
+                break
+            url = proxima
+    return todos
+
+
+def raspar_site_playwright(pagina):
+    """Fallback: mesmo parser, mas carregando as páginas num Chromium de
+    verdade (o site já bloqueou fetch simples com 403 antes)."""
+    todos = {}
+    for busca in BUSCAS:
+        url = url_busca(busca)
+        for pagina_n in range(5):
+            pagina.goto(url, wait_until="domcontentloaded", timeout=60000)
+            try:
+                pagina.wait_for_selector("text=R$", timeout=20000)
+            except Exception:
+                log(f"  [playwright] '{busca}': nenhum 'R$' na página")
+            html = pagina.content()
+            antes = len(todos)
+            achados = parse_busca_html(html, busca)
+            log(f"  [playwright] '{busca}' p{pagina_n + 1}: {len(achados)} produtos")
+            for sku, p in achados.items():
+                if sku not in todos:
+                    todos[sku] = p
+            proxima = proxima_pagina_url(html, url)
+            if not proxima or len(todos) == antes:
+                break
+            url = proxima
+    return todos
+
+
+# --------------------------------------------------------------------------
+# CPEweb — Playwright (login com navegador de verdade, o caminho provado)
+# --------------------------------------------------------------------------
+class ErroCPEWeb(Exception):
+    pass
+
+
+class CPEWeb:
+    def __init__(self, pagina, usuario, senha):
+        self.pagina = pagina
+        self.usuario = usuario
+        self.senha = senha
+
+    def _campo_senha_visivel(self):
+        try:
+            return self.pagina.locator(
+                'input[type="password"]:visible').count() > 0
+        except Exception:
+            return False
+
+    def login(self):
+        p = self.pagina
+        p.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
+        if not self._campo_senha_visivel():
+            log("  CPEweb: já logado (sem campo de senha)")
+            return
+        # Seletores genéricos: a página de login do CPEweb é um form ASP.NET
+        # com campo de usuário, campo de senha e botão de entrar.
+        p.locator('input[type="password"]:visible').first.fill(self.senha)
+        p.locator('input[type="text"]:visible, input[type="email"]:visible, '
+                  'input:not([type]):visible').first.fill(self.usuario)
+        p.locator('input[type="submit"]:visible, '
+                  'button[type="submit"]:visible').first.click()
+        try:
+            p.wait_for_selector("text=Consulta Preço", timeout=30000)
+        except Exception:
+            raise ErroCPEWeb(
+                "login falhou: o menu não apareceu (usuário/senha?)")
+        log("  CPEweb: login OK")
+
+    def consultar(self, plu):
+        """Uma consulta por PLU, com 1 retentativa em erro transitório."""
+        ultimo_erro = None
+        for tentativa in (1, 2):
+            try:
+                return self._consultar_uma_vez(plu)
+            except ErroCPEWeb as e:
+                ultimo_erro = e
+                if tentativa == 1:
+                    log(f"    PLU {plu}: tentativa 1 falhou ({e}); de novo")
+                    time.sleep(2)
+        raise ultimo_erro
+
+    def _consultar_uma_vez(self, plu):
+        p = self.pagina
+        p.goto(CONSULTA_URL, wait_until="domcontentloaded", timeout=60000)
+        if self._campo_senha_visivel():
+            log("    sessão expirou; logando de novo")
+            self.login()
+            p.goto(CONSULTA_URL, wait_until="domcontentloaded", timeout=60000)
+        # Tipo da busca = PLU (dropdown ou radios).
+        selecionado = False
+        for i in range(p.locator("select:visible").count()):
+            sel = p.locator("select:visible").nth(i)
+            try:
+                opcoes = sel.locator("option").all_text_contents()
+            except Exception:
+                continue
+            if any("PLU" in (o or "") for o in opcoes):
+                sel.select_option(label="PLU")
+                selecionado = True
+                break
+        if not selecionado:
+            radios = p.locator('input[type="radio"]:visible')
+            for i in range(radios.count()):
+                try:
+                    rotulo = radios.nth(i).evaluate(
+                        "el => el.closest('label') ? "
+                        "el.closest('label').innerText : "
+                        "(el.parentElement ? el.parentElement.innerText : '')"
+                    ) or ""
+                except Exception:
+                    rotulo = ""
+                if "PLU" in rotulo:
+                    radios.nth(i).check()
+                    selecionado = True
+                    break
+        if not selecionado:
+            raise ErroCPEWeb("não achei o seletor de tipo PLU na página")
+        busca = p.locator('input[type="text"]:visible').first
+        busca.fill("")
+        busca.fill(plu)
+        p.locator('input[type="submit"]:visible, '
+                  'button:has-text("Buscar"):visible, '
+                  'button:has-text("Pesquisar"):visible, '
+                  'button[type="submit"]:visible').first.click()
+        try:
+            p.wait_for_selector("table:has-text('LOJA')", timeout=60000)
+            tem_grade = True
+        except Exception:
+            tem_grade = False
+        texto = (p.locator("body").inner_text(timeout=10000) or "")
+        fora = "fora de linha" in texto.lower()
+        if not tem_grade:
+            if fora:
+                return {"estoque175": 0, "preco175": 0.0,
+                        "estoque183": 0, "preco183": 0.0,
+                        "fora_de_linha": True}
+            raise ErroCPEWeb(
+                "grade de resultado não apareceu; trecho: "
+                + repr(texto[:200]))
+        resultado = self._ler_grade(p)
+        resultado["fora_de_linha"] = fora
+        return resultado
+
+    def _ler_grade(self, p):
+        """Lê a tabela LOJA/ESTOQUE/PREÇO e devolve só 175 e 183."""
+        tabelas = p.locator("table")
+        for i in range(tabelas.count()):
+            t = tabelas.nth(i)
+            linhas = t.locator("tr")
+            cab = None
+            i_loja = i_est = i_preco = None
+            resultado = {"fora_de_linha": False}
+            for j in range(linhas.count()):
+                cels = linhas.nth(j).locator("th, td").all_text_contents()
+                cels = [c.strip() for c in cels]
+                if cab is None:
+                    upper = [c.upper() for c in cels]
+                    if "LOJA" in upper and "ESTOQUE" in upper:
+                        cab = upper
+                        i_loja = upper.index("LOJA")
+                        i_est = upper.index("ESTOQUE")
+                        i_preco = (upper.index("PREÇO") if "PREÇO" in upper
+                                   else upper.index("PRECO")
+                                   if "PRECO" in upper else None)
+                    continue
+                if len(cels) <= max(i_loja, i_est, i_preco or 0):
+                    continue
+                loja = re.sub(r"\D", "", cels[i_loja])
+                if loja not in LOJAS:
+                    continue
+                estoque = parse_numero_br(cels[i_est])
+                preco = (parse_numero_br(cels[i_preco])
+                         if i_preco is not None else 0.0)
+                resultado[f"estoque{loja}"] = (
+                    int(estoque) if estoque is not None else 0)
+                resultado[f"preco{loja}"] = (
+                    float(preco) if preco is not None else 0.0)
+            if "estoque175" in resultado and "estoque183" in resultado:
+                return resultado
+        raise ErroCPEWeb("grade sem linhas das lojas 175/183")
+
+
+# --------------------------------------------------------------------------
+# Execução principal
+# --------------------------------------------------------------------------
+def main():
+    ap = argparse.ArgumentParser(
+        description="Atualiza a aba Estoque Confiança (site + CPEweb).")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="só mostra o que mudaria, não grava no Firestore")
+    args = ap.parse_args()
+
+    usuario = os.environ.get("CPEWEB_USER")
+    senha = os.environ.get("CPEWEB_PASS")
+    if not usuario or not senha:
+        print("ERRO: defina CPEWEB_USER e CPEWEB_PASS "
+              "(Secrets do repositório).", file=sys.stderr)
+        return 2
+
+    resumo = {
+        "data": datetime.now(timezone.utc).isoformat(),
+        "dry_run": args.dry_run,
+        "firestore_docs": 0,
+        "site": {"buscas": len(BUSCAS), "produtos_encontrados": 0,
+                 "skus_cobertos": 0, "nao_encontrados": [],
+                 "metodo": None},
+        "cpeweb": {"consultados": 0, "ok": 0, "fora_de_linha": [],
+                   "falhas": []},
+        "atualizacoes": {"docs_atualizados": 0, "por_campo": {}},
+        "erros": [],
+    }
+    codigo_saida = 0
+
+    try:
+        # --- 1. Firestore: lista de SKUs vem daqui ---
+        log("Firestore: lendo docs da coleção confianca...")
+        key = obter_api_key()
+        try:
+            docs = listar_docs_confianca(key)
+            log(f"  consulta por grupo: {len(docs)} docs")
+        except Exception as e:
+            log(f"  consulta por grupo falhou ({e}); tentando por categoria")
+            docs = listar_docs_por_categoria(key)
+            log(f"  por categoria: {len(docs)} docs")
+        if not docs:
+            raise RuntimeError("nenhum doc com SKU lido do Firestore")
+        resumo["firestore_docs"] = len(docs)
+
+        # --- 2. Site da Confiança + 3. CPEweb (mesmo navegador) ---
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            navegador = pw.chromium.launch(headless=True,
+                                           args=["--no-sandbox"])
+            pagina = navegador.new_page()
+            try:
+                log("Site da Confiança: raspando 16 buscas (requests)...")
+                site = raspar_site_requests()
+                if site is None or not site:
+                    log("requests falhou/bloqueado ou não achou nada — "
+                        "tentando via Playwright")
+                    site = raspar_site_playwright(pagina)
+                    resumo["site"]["metodo"] = "playwright"
+                else:
+                    resumo["site"]["metodo"] = "requests"
+                resumo["site"]["produtos_encontrados"] = len(site)
+                cobertura = len(set(site) & set(docs))
+                resumo["site"]["skus_cobertos"] = cobertura
+                resumo["site"]["nao_encontrados"] = sorted(
+                    s for s in docs if s not in site)
+                log(f"site: {len(site)} produtos; "
+                    f"cobrindo {cobertura}/{len(docs)} SKUs da aba")
+                if cobertura < len(docs) * COBERTURA_MINIMA_SITE:
+                    raise RuntimeError(
+                        f"cobertura do site muito baixa "
+                        f"({cobertura}/{len(docs)}) — raspagem falhou?")
+                if resumo["site"]["nao_encontrados"]:
+                    log("  não encontrados no site (ficam como estão): "
+                        + ", ".join(resumo["site"]["nao_encontrados"][:20]))
+
+                log("CPEweb: login...")
+                cpe = CPEWeb(pagina, usuario, senha)
+                cpe.login()
+                estoque = {}
+                for idx, sku in enumerate(sorted(docs), 1):
+                    try:
+                        r = cpe.consultar(sku)
+                        estoque[sku] = r
+                        if r.get("fora_de_linha"):
+                            resumo["cpeweb"]["fora_de_linha"].append(sku)
+                    except ErroCPEWeb as e:
+                        resumo["cpeweb"]["falhas"].append(
+                            {"sku": sku, "erro": str(e)})
+                        log(f"    PLU {sku}: FALHOU ({e})")
+                    resumo["cpeweb"]["consultados"] = idx
+                    if idx % 40 == 0:
+                        log(f"  CPEweb {idx}/{len(docs)} "
+                            f"falhas={len(resumo['cpeweb']['falhas'])}")
+                    time.sleep(SLEEP_CPEWEB)
+                resumo["cpeweb"]["ok"] = len(estoque)
+                log(f"CPEweb: {len(estoque)}/{len(docs)} OK; "
+                    f"fora de linha: {len(resumo['cpeweb']['fora_de_linha'])}; "
+                    f"falhas: {len(resumo['cpeweb']['falhas'])}")
+            finally:
+                navegador.close()
+
+        if len(resumo["cpeweb"]["falhas"]) > len(docs) * LIMITE_FALHAS_CPEWEB:
+            raise RuntimeError(
+                f"consultas CPEweb falharam demais "
+                f"({len(resumo['cpeweb']['falhas'])}/{len(docs)})")
+
+        # --- 4. Monta as mudanças (só campos que mudam) ---
+        mudancas = []
+        por_campo = {}
+        for sku, info in docs.items():
+            cur = info["fields"]
+            upd = {}
+            masks = []
+
+            def setf(nome, valor, tipo):
+                old = fv(cur, nome)
+                if old != valor:
+                    upd[nome] = {tipo: valor}
+                    masks.append(nome)
+
+            s = site.get(sku)
+            if s:
+                setf("nome", s["nome"], "stringValue")
+                setf("preco", fmt_preco(s["preco"]), "stringValue")
+                if s.get("imagem"):
+                    setf("imagem", s["imagem"], "stringValue")
+                setf("disponivel", bool(s["disponivel"]), "booleanValue")
+            st = estoque.get(sku)
+            if st:
+                setf("estoque175", int(st["estoque175"]), "integerValue")
+                setf("estoque183", int(st["estoque183"]), "integerValue")
+                setf("preco175", float(st["preco175"]), "doubleValue")
+                setf("preco183", float(st["preco183"]), "doubleValue")
+            if upd:
+                mudancas.append({"sku": sku, "categoria": info["categoria"],
+                                 "id": info["id"], "updates": upd,
+                                 "masks": masks})
+                for m in masks:
+                    por_campo[m] = por_campo.get(m, 0) + 1
+        resumo["atualizacoes"]["por_campo"] = por_campo
+        log(f"docs com mudança: {len(mudancas)}/{len(docs)} — {por_campo}")
+
+        if args.dry_run:
+            log("DRY RUN — nada foi gravado.")
+            for c in mudancas[:15]:
+                log(f"  {c['categoria']} | {c['sku']} -> {list(c['masks'])}")
+            if len(mudancas) > 15:
+                log(f"  ... e mais {len(mudancas) - 15}")
+            resumo["atualizacoes"]["docs_atualizados"] = len(mudancas)
+            return 0
+
+        # --- 5. PATCH ---
+        ok = 0
+        falhas_patch = []
+        for i, c in enumerate(mudancas, 1):
+            try:
+                patch_doc(key, c["categoria"], c["id"], c["updates"],
+                          c["masks"])
+                ok += 1
+            except Exception as e:
+                falhas_patch.append({"sku": c["sku"], "erro": str(e)})
+                log(f"  PATCH FAIL {c['categoria']} / {c['sku']}: {e}")
+            if i % 40 == 0:
+                log(f"  PATCH {i}/{len(mudancas)} ok={ok}")
+        resumo["atualizacoes"]["docs_atualizados"] = ok
+        resumo["erros"] = falhas_patch
+        log(f"PATCH: ok={ok} falhas={len(falhas_patch)}")
+        if falhas_patch:
+            codigo_saida = 1
+
+        # --- 6. Verificação por amostra ---
+        if ok:
+            amostra = mudancas[::max(1, len(mudancas) // 12)][:12]
+            bons = 0
+            for c in amostra:
+                try:
+                    d = ler_doc(key, c["categoria"], c["id"])
+                    f = d.get("fields", {})
+                    exp = c["updates"].get("estoque175", {}).get("integerValue")
+                    got = f.get("estoque175", {}).get("integerValue")
+                    if exp is None or str(exp) == str(got):
+                        bons += 1
+                except Exception as e:
+                    log(f"  verificação falhou {c['sku']}: {e}")
+            log(f"verificação por amostra: {bons}/{len(amostra)} OK")
+            if bons < len(amostra):
+                codigo_saida = 1
+
+    except Exception as e:
+        log(f"ERRO FATAL: {e}")
+        resumo["erros"].append({"fatal": str(e)})
+        codigo_saida = 1
+    finally:
+        try:
+            with open("atualizar-resumo.json", "w", encoding="utf-8") as f:
+                json.dump(resumo, f, ensure_ascii=False, indent=1)
+            log("resumo salvo: atualizar-resumo.json")
+        except Exception as e:
+            print(f"não consegui gravar o resumo: {e}", file=sys.stderr)
+        print("RESUMO: " + json.dumps({
+            "docs": resumo["firestore_docs"],
+            "site_cobertos": resumo["site"]["skus_cobertos"],
+            "cpeweb_ok": resumo["cpeweb"]["ok"],
+            "cpeweb_falhas": len(resumo["cpeweb"]["falhas"]),
+            "docs_atualizados": resumo["atualizacoes"]["docs_atualizados"],
+            "por_campo": resumo["atualizacoes"]["por_campo"],
+        }, ensure_ascii=False))
+
+    return codigo_saida
+
+
+if __name__ == "__main__":
+    sys.exit(main())
