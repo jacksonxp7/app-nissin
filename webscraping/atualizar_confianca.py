@@ -7,8 +7,8 @@ Roda todo dia pelo workflow .github/workflows/atualizar-estoque-confianca.yml:
      vem de lá em tempo de execução, nada de SKU fixo no código;
   2) raspa o site da Confiança (16 buscas) — nome, preço, foto, disponibilidade;
   3) consulta o CPEweb com Playwright (login com CPEWEB_USER / CPEWEB_PASS,
-     que vêm dos Secrets do repo) — estoque e preço nas lojas 175 e 183,
-     um PLU por vez;
+     que vêm dos Secrets do repo) — estoque de TODAS as lojas da grade
+     (mapa `estoques`) e preço nas lojas 175 e 183, um PLU por vez;
   4) grava no Firestore só os campos que mudaram (PATCH com updateMask);
   5) grava atualizar-resumo.json com o resumo da corrida.
 
@@ -50,6 +50,13 @@ BUSCAS = ["nissin", "bifum", "ferrero", "kinder", "m&m", "snickers", "fini",
           "santa helena", "ajinomoto", "sazon", "ami", "mid", "ingleza",
           "arcor", "marilan", "twix"]
 LOJAS = ("175", "183")
+# Todas as lojas que a grade do CPEweb pode trazer (união observada nos
+# lotes manuais de 2026-12-09; cada PLU traz 20 linhas e o conjunto
+# varia por produto — ex.: 1767 Ecomm só aparece em alguns produtos).
+LOJAS_TODAS = ("19", "27", "35", "60", "78", "86", "94", "116", "124",
+               "132", "140", "159", "167", "175", "183", "191", "205",
+               "523", "604", "1007", "1082", "1163", "1325", "1767", "17604",
+               "18309", "18503")
 SLEEP_CPEWEB = 0.5          # pausa entre consultas no CPEweb (ser educado)
 LIMITE_FALHAS_CPEWEB = 0.10  # aborta com erro se >10% das consultas falharem
 COBERTURA_MINIMA_SITE = 0.50  # aborta se o site cobrir <50% dos SKUs
@@ -519,7 +526,8 @@ class CPEWeb:
         texto = (p.locator("body").inner_text(timeout=10000) or "")
         fora = "fora de linha" in texto.lower()
         if fora:
-            return {"estoque175": 0, "preco175": 0.0,
+            return {"estoques": {l: 0 for l in LOJAS_TODAS},
+                    "estoque175": 0, "preco175": 0.0,
                     "estoque183": 0, "preco183": 0.0,
                     "fora_de_linha": True}
         if not tem_grade:
@@ -570,14 +578,16 @@ class CPEWeb:
         return False
 
     def _ler_grade(self, p):
-        """Lê a tabela LOJA/ESTOQUE/PREÇO e devolve só 175 e 183."""
+        """Lê a tabela LOJA/ESTOQUE/PREÇO e devolve o estoque de TODAS
+        as lojas da grade (mapa 'estoques'), mantendo estoque175/183
+        e preco175/183 por compatibilidade."""
         tabelas = p.locator("table")
         for i in range(tabelas.count()):
             t = tabelas.nth(i)
             linhas = t.locator("tr")
             cab = None
             i_loja = i_est = i_preco = None
-            resultado = {"fora_de_linha": False}
+            resultado = {"fora_de_linha": False, "estoques": {}}
             for j in range(linhas.count()):
                 cels = linhas.nth(j).locator("th, td").all_text_contents()
                 cels = [c.strip() for c in cels]
@@ -594,18 +604,24 @@ class CPEWeb:
                 if len(cels) <= max(i_loja, i_est, i_preco or 0):
                     continue
                 loja = re.sub(r"\D", "", cels[i_loja])
-                if loja not in LOJAS:
+                if not loja:
                     continue
                 estoque = parse_numero_br(cels[i_est])
                 preco = (parse_numero_br(cels[i_preco])
                          if i_preco is not None else 0.0)
-                resultado[f"estoque{loja}"] = (
+                resultado["estoques"][loja] = (
                     int(estoque) if estoque is not None else 0)
-                resultado[f"preco{loja}"] = (
-                    float(preco) if preco is not None else 0.0)
-            if "estoque175" in resultado and "estoque183" in resultado:
+                if loja in ("175", "183"):
+                    resultado[f"estoque{loja}"] = resultado["estoques"][loja]
+                    resultado[f"preco{loja}"] = (
+                        float(preco) if preco is not None else 0.0)
+            if resultado["estoques"]:
+                resultado.setdefault("estoque175", 0)
+                resultado.setdefault("preco175", 0.0)
+                resultado.setdefault("estoque183", 0)
+                resultado.setdefault("preco183", 0.0)
                 return resultado
-        raise ErroCPEWeb("grade sem linhas das lojas 175/183")
+        raise ErroCPEWeb("grade sem linhas de lojas")
 
 
 # --------------------------------------------------------------------------
@@ -754,6 +770,25 @@ def main():
                 setf("estoque183", int(st["estoque183"]), "integerValue")
                 setf("preco175", float(st["preco175"]), "doubleValue")
                 setf("preco183", float(st["preco183"]), "doubleValue")
+                # Mapa com o estoque de todas as lojas da grade (é o
+                # que a aba usa para as lojas marcadas em Configurações).
+                if st.get("estoques"):
+                    novo_mapa = {l: int(q)
+                                 for l, q in st["estoques"].items()}
+                    atual = fv(cur, "estoques") or {}
+                    atual_mapa = {}
+                    if isinstance(atual, dict):
+                        campos = atual.get("mapValue", {}).get("fields", {})
+                        for l, vv in campos.items():
+                            try:
+                                atual_mapa[l] = int(vv.get("integerValue", 0))
+                            except Exception:
+                                pass
+                    if atual_mapa != novo_mapa:
+                        upd["estoques"] = {"mapValue": {"fields": {
+                            l: {"integerValue": q}
+                            for l, q in sorted(novo_mapa.items())}}}
+                        masks.append("estoques")
             if upd:
                 mudancas.append({"sku": sku, "categoria": info["categoria"],
                                  "id": info["id"], "updates": upd,
