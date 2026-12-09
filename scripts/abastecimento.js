@@ -2,7 +2,7 @@ import { db } from './firebase.js'; // Removido registrarHistorico pois não ser
 import { getMultiplicador } from './multiplicadores.js';
 import { el, toque } from './utils.js';
 import { getMarcasConfig } from './configs.js'; // Importando para filtrar marcas ativas
-import { anexarSugestoes } from './sugestoes.js'; // Dropdown próprio (o datalist nativo não abre no WebView)
+import { anexarSugestoes } from './sugestoes.js?v=1'; // Dropdown próprio (o datalist nativo não abre no WebView)
 import { collection, getDocs, query, limit, orderBy, addDoc, deleteDoc, doc } from "https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore.js";
 
 let produtosCache = [];
