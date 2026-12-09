@@ -1,5 +1,5 @@
 import { db } from './firebase.js';
-import { getMarcasConfig } from './configs.js';
+import { getMarcasConfig, getLojasConfiancaConfig, lojasVisiveis, LOJAS_CONFIANCA, nomeLoja } from './configs.js';
 
 
 /**
@@ -28,6 +28,12 @@ export async function rodarEstoqueConfianca() {
     // 1. IMPORTANTE: Usar AWAIT aqui para pegar os dados reais, não uma Promise
 
     const cfgMarcas = await getMarcasConfig();
+
+    // Lojas que aparecem no cartão (config "Lojas Confiança";
+    // sem config, só 175 e 183, como antes).
+    const cfgLojas = await getLojasConfiancaConfig();
+    const visiveis = lojasVisiveis(cfgLojas);
+    const lojasMostrar = LOJAS_CONFIANCA.filter(l => visiveis[l.numero]);
 
 
     // 2. Busca as marcas/categorias no banco
@@ -125,8 +131,17 @@ export async function rodarEstoqueConfianca() {
 
 
         const plu = item.sku ?? item.plu ?? '';
-        const est175 = (typeof item.estoque175 === 'number') ? item.estoque175.toLocaleString('pt-BR') : '—';
-        const est183 = (typeof item.estoque183 === 'number') ? item.estoque183.toLocaleString('pt-BR') : '—';
+        // Estoque por loja: mapa 'estoques' (todas as lojas) ou,
+        // em docs antigos, os campos estoque175/estoque183.
+        const estoques = item.estoques || {};
+        const linhasLojas = lojasMostrar.map(l => {
+            let qtd = estoques[l.numero];
+            if (qtd == null && (l.numero === '175' || l.numero === '183')) {
+                qtd = (l.numero === '175') ? item.estoque175 : item.estoque183;
+            }
+            const texto = (typeof qtd === 'number') ? qtd.toLocaleString('pt-BR') : '—';
+            return `<p class="plu_estoque">${nomeLoja(l)}: ${texto} un.</p>`;
+        }).join('');
 
         divProd.innerHTML = `
           <p class="texto_descritivo">${item.nome ?? 'Sem nome'}</p>
@@ -138,8 +153,7 @@ export async function rodarEstoqueConfianca() {
             : '—'
           }</p>
           <p class="plu_estoque">PLU ${plu || '—'}</p>
-          <p class="plu_estoque">Loja 175: ${est175} un.</p>
-          <p class="plu_estoque">Loja 183: ${est183} un.</p>
+          ${linhasLojas}
         `;
 
         listaDiv.appendChild(divProd);

@@ -21,6 +21,71 @@ export async function getMarcasConfig() {
     } catch (e) { return {}; }
 }
 
+/* Lojas do Confiança, na ordem da grade do CPEweb (Consulta
+   Preço Estoque). O nome vem da grade quando disponível; sem
+   nome, a tela mostra "Loja NNN". */
+export const LOJAS_CONFIANCA = [
+    { numero: '19', nome: '' },
+    { numero: '27', nome: '' },
+    { numero: '35', nome: '' },
+    { numero: '60', nome: '' },
+    { numero: '78', nome: '' },
+    { numero: '86', nome: '' },
+    { numero: '94', nome: '' },
+    { numero: '116', nome: '' },
+    { numero: '124', nome: '' },
+    { numero: '132', nome: '' },
+    { numero: '140', nome: '' },
+    { numero: '159', nome: '' },
+    { numero: '167', nome: '' },
+    { numero: '175', nome: '' },
+    { numero: '183', nome: '' },
+    { numero: '191', nome: '' },
+    { numero: '205', nome: '' },
+    { numero: '523', nome: '' },
+    { numero: '604', nome: '' },
+    { numero: '1007', nome: '' },
+    { numero: '1082', nome: '' },
+    { numero: '1163', nome: '' },
+    { numero: '1325', nome: '' },
+    { numero: '1767', nome: '' },
+    { numero: '17604', nome: '' },
+    { numero: '18309', nome: '' },
+    { numero: '18503', nome: '' },
+];
+
+/* Config de quais lojas aparecem na aba Estoque Confiança
+   (doc "configs/lojas", separado do "geral" — o SALVAR TUDO
+   grava o geral com setDoc sem merge, então nada que vive no
+   geral sobrevive se não estiver no geralObj). */
+export async function getLojasConfiancaConfig() {
+    const userSessao = JSON.parse(localStorage.getItem('sessao_ikeda'));
+    if (!userSessao) return {};
+    try {
+        const snap = await getDoc(doc(db, "usuarios", userSessao.nome, "configs", "lojas"));
+        return snap.exists() ? snap.data() : {};
+    } catch (e) { return {}; }
+}
+
+/* Mapa loja -> visível. Sem config salva, só 175 e 183
+   aparecem (o comportamento de hoje). */
+export function lojasVisiveis(cfgLojas) {
+    const mapa = {};
+    for (const loja of LOJAS_CONFIANCA) {
+        if (cfgLojas && Object.prototype.hasOwnProperty.call(cfgLojas, loja.numero)) {
+            mapa[loja.numero] = cfgLojas[loja.numero] !== false;
+        } else {
+            mapa[loja.numero] = (loja.numero === '175' || loja.numero === '183');
+        }
+    }
+    return mapa;
+}
+
+/* Nome para mostrar na tela: "NOME (NNN)" ou "Loja NNN". */
+export function nomeLoja(loja) {
+    return loja.nome ? `${loja.nome} (${loja.numero})` : `Loja ${loja.numero}`;
+}
+
 /**
  * LÓGICA DE ARRASTE CUSTOMIZADA (SEM BIBLIOTECAS)
  */
@@ -118,10 +183,11 @@ export async function configs_screen() {
     const userSessao = JSON.parse(localStorage.getItem('sessao_ikeda'));
     if (!userSessao) return;
 
-    const [marcasFirebaseSnap, cfgMarcas, cfgGeral] = await Promise.all([
+    const [marcasFirebaseSnap, cfgMarcas, cfgGeral, cfgLojas] = await Promise.all([
         getDocs(collection(db, 'produtos')),
         getMarcasConfig(),
-        getConfigs()
+        getConfigs(),
+        getLojasConfiancaConfig()
     ]);
 
     const marcasFirebase = marcasFirebaseSnap.docs.map(d => d.id);
@@ -180,6 +246,21 @@ export async function configs_screen() {
     // Inicializa o sistema manual
     initManualDrag(container);
 
+    // Lojas Confiança: marca/desmarca quais lojas aparecem na
+    // aba Estoque Confiança (sem arrastar — só liga/desliga).
+    const containerLojas = el('lista_lojas_sortable');
+    if (containerLojas) {
+        const visiveis = lojasVisiveis(cfgLojas);
+        containerLojas.innerHTML = LOJAS_CONFIANCA.map(loja => `
+            <div class="marca_item" data-loja="${loja.numero}" style="display:flex; align-items:center; justify-content:space-between; padding:5px 15px; background:white; margin-bottom:10px; border-radius:12px; border:1px solid #ddd;">
+                <div style="display:flex; align-items:center; flex:1;">
+                    <span style="font-weight:bold; color:#2c3e50;">${nomeLoja(loja).toUpperCase()}</span>
+                </div>
+                <input type="checkbox" class="check_visivel" style="width:22px; height:22px; cursor:pointer;" ${visiveis[loja.numero] ? 'checked' : ''}>
+            </div>
+        `).join('');
+    }
+
     // Botão Salvar
     const btn = el('salvar_configs');
     if (btn) {
@@ -201,13 +282,24 @@ export async function configs_screen() {
                     tema: lerTemaAtual()
                 };
 
+                const lojasObj = {};
+                const containerLojas = el('lista_lojas_sortable');
+                if (containerLojas) {
+                    containerLojas.querySelectorAll('.marca_item').forEach(item => {
+                        lojasObj[item.dataset.loja] = item.querySelector('.check_visivel').checked;
+                    });
+                }
+
                 await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "geral"), geralObj);
                 await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "marcas"), marcasObj);
+                await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "lojas"), lojasObj);
 
                 const { rodarEstoqueCompleto } = await import('./estoque.js');
-                const { validadesfunc } = await import('./validade.js');
+                const { validadesfunc } = await import('./validade.js?v=2');
+                const { rodarEstoqueConfianca } = await import('./estoque-confianca.js?v=1');
                 await rodarEstoqueCompleto();
                 validadesfunc();
+                await rodarEstoqueConfianca();
                 if (typeof toque === 'function') toque('mario_coin_s');
                 btn.innerText = "SALVO ✓";
                 setTimeout(() => { btn.innerText = "SALVAR TUDO"; }, 2500);
