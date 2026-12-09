@@ -477,39 +477,70 @@ class CPEWeb:
                     break
         if not selecionado:
             raise ErroCPEWeb("não achei o seletor de tipo PLU na página")
-        busca = p.locator('input[type="text"]:visible').first
+        # Campo de busca pelo nome exato (txtBusca): o primeiro input de
+        # texto genérico da página pode ser outro campo.
+        campos = p.locator('input[name="txtBusca"]:visible')
+        busca = (campos.first if campos.count() > 0
+                 else p.locator('input[type="text"]:visible').first)
         busca.fill("")
         busca.fill(plu)
-        p.locator('input[type="submit"]:visible, '
-                  'button:has-text("Buscar"):visible, '
-                  'button:has-text("Pesquisar"):visible, '
-                  'button[type="submit"]:visible').first.click()
+        # Botão Buscar pelo texto/valor exato: o primeiro submit genérico
+        # da página pode ser o "×" de limpar, que não dispara a busca.
+        botoes = p.locator('input[value="Buscar"]:visible, '
+                           'button:has-text("Buscar"):visible')
+        botao = (botoes.first if botoes.count() > 0
+                 else p.locator('input[type="submit"]:visible, '
+                                'button[type="submit"]:visible').first)
+        botao.click()
         # A busca é assíncrona (postback AJAX/UpdatePanel): a grade com o
         # cabeçalho LOJA já existe vazia antes da busca, então esperar a
-        # tabela não prova nada — o robô lia a grade vazia e falhava em
-        # todos os PLUs ("grade sem linhas das lojas 175/183"). Esperar o
-        # resultado chegar de fato: uma célula com a loja 175/183, ou o
-        # texto "fora de linha".
-        try:
-            p.wait_for_selector(
-                "td:text-is('175'), td:text-is('183'), "
-                "text=/fora de linha/i", timeout=30000)
-            tem_grade = True
-        except Exception:
-            tem_grade = False
+        # tabela não prova nada. Esperar o resultado chegar de fato,
+        # sondando o texto das tabelas (a espera por seletor exótico
+        # falhava na hora na run #3, sem esperar nada).
+        tem_grade = self._esperar_resultado(p, timeout=20)
         texto = (p.locator("body").inner_text(timeout=10000) or "")
         fora = "fora de linha" in texto.lower()
+        if fora:
+            return {"estoque175": 0, "preco175": 0.0,
+                    "estoque183": 0, "preco183": 0.0,
+                    "fora_de_linha": True}
         if not tem_grade:
-            if fora:
-                return {"estoque175": 0, "preco175": 0.0,
-                        "estoque183": 0, "preco183": 0.0,
-                        "fora_de_linha": True}
             raise ErroCPEWeb(
                 "grade de resultado não apareceu; trecho: "
                 + repr(texto[:200]))
         resultado = self._ler_grade(p)
-        resultado["fora_de_linha"] = fora
+        resultado["fora_de_linha"] = False
         return resultado
+
+    def _esperar_resultado(self, p, timeout=20):
+        """Sonda as tabelas até o resultado da busca aparecer.
+
+        A única prova de que o resultado chegou é uma linha com a loja
+        175/183, ou o texto "fora de linha". Usa só inner_text + Python
+        (nenhum seletor exótico).
+        """
+        fim = time.time() + timeout
+        while time.time() < fim:
+            try:
+                texto = p.locator("body").inner_text(timeout=5000) or ""
+            except Exception:
+                texto = ""
+            if "fora de linha" in texto.lower():
+                return True
+            try:
+                for t in p.locator("table").all():
+                    try:
+                        tt = t.inner_text(timeout=5000) or ""
+                    except Exception:
+                        continue
+                    for ln in tt.splitlines():
+                        cels = ln.split("\t")
+                        if cels and cels[0].strip() in LOJAS:
+                            return True
+            except Exception:
+                pass
+            time.sleep(0.5)
+        return False
 
     def _ler_grade(self, p):
         """Lê a tabela LOJA/ESTOQUE/PREÇO e devolve só 175 e 183."""
@@ -631,10 +662,12 @@ def main():
                 cpe = CPEWeb(pagina, usuario, senha)
                 cpe.login()
                 estoque = {}
+                falhas_seguidas = 0
                 for idx, sku in enumerate(sorted(docs), 1):
                     try:
                         r = cpe.consultar(sku)
                         estoque[sku] = r
+                        falhas_seguidas = 0
                         if r.get("fora_de_linha"):
                             resumo["cpeweb"]["fora_de_linha"].append(sku)
                     except Exception as e:
@@ -644,6 +677,12 @@ def main():
                         resumo["cpeweb"]["falhas"].append(
                             {"sku": sku, "erro": str(e)})
                         log(f"    PLU {sku}: FALHOU ({e})")
+                        falhas_seguidas += 1
+                        if falhas_seguidas >= 3:
+                            raise RuntimeError(
+                                "CPEweb não retornou resultado em 3 PLUs "
+                                "seguidos — abortando cedo para não gastar "
+                                "a rodada inteira")
                     resumo["cpeweb"]["consultados"] = idx
                     if idx % 40 == 0:
                         log(f"  CPEweb {idx}/{len(docs)} "
