@@ -1,0 +1,45 @@
+name: Atualizar Estoque Confiança
+
+# Atualiza todo dia a aba "Estoque Confiança" do app IKEDA:
+# raspa o site da Confiança (nome/preço/foto) + o CPEweb (estoque e preço
+# das lojas 175 e 183) e grava no Firestore. O app só lê o Firestore.
+on:
+  schedule:
+    - cron: "0 11 * * *" # 11:00 UTC = 08:00 em Brasília, todo dia
+  workflow_dispatch: # permite rodar manualmente na aba Actions
+
+permissions:
+  contents: read
+
+jobs:
+  atualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Instalar Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r webscraping/requirements-actions.txt
+          python -m playwright install chromium --with-deps
+
+      - name: Atualizar aba Estoque Confiança
+        env:
+          CPEWEB_USER: ${{ secrets.CPEWEB_USER }}
+          CPEWEB_PASS: ${{ secrets.CPEWEB_PASS }}
+        run: python webscraping/atualizar_confianca.py
+
+      - name: Anexar resumo da corrida
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atualizar-resumo
+          path: atualizar-resumo.json
+          if-no-files-found: warn
