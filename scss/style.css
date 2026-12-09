@@ -1322,6 +1322,26 @@ body[data-tema="roxo"] #chat #chat_input_area #btn_chat_menu { background: #8b5c
   cursor: default;
   white-space: normal;
 }
+/* Miniatura do produto na sugestão (só quando há imagem):
+   foto pequena à esquerda, nome ao lado com reticências. */
+.dropdown_sugestoes .opcao_sugestao.com_foto {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dropdown_sugestoes .opcao_sugestao .thumb_sugestao {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #fff;
+  flex-shrink: 0;
+}
+.dropdown_sugestoes .opcao_sugestao .nome_sugestao {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* ============================================================
    14. ESTOQUE CONFIANÇA — PLU E ESTOQUE POR LOJA
    Linhas abaixo do preço no cartão do produto: PLU e
