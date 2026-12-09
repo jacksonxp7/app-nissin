@@ -1,5 +1,5 @@
 import { el, hojeISO, toque } from './utils.js';
-import { anexarSugestoes } from './sugestoes.js';
+import { anexarSugestoes } from './sugestoes.js?v=1';
 import { getConfigs, getMarcasConfig } from './configs.js'; // Importado getMarcasConfig
 import { db } from './firebase.js'; // Importado db
 import { 
@@ -111,7 +111,7 @@ async function carregarSugestoesParaValidade() {
             const itensSnap = await getDocs(collection(db, 'produtos', marca.id, 'itens'));
             itensSnap.forEach(docItem => {
                 const data = docItem.data();
-                if (data.nome) nomesEncontrados.push(data.nome);
+                if (data.nome) nomesEncontrados.push({ nome: data.nome, imagem: data.imagem || '' });
             });
         }
 
@@ -126,7 +126,7 @@ async function carregarSugestoesParaValidade() {
                 const itensSnap = await getDocs(collection(db, 'confianca', catDoc.id, 'itens'));
                 itensSnap.forEach(docItem => {
                     const data = docItem.data();
-                    if (data.nome) nomesEncontrados.push(data.nome);
+                    if (data.nome) nomesEncontrados.push({ nome: data.nome, imagem: data.imagem || '' });
                 });
             }
         } catch (e) {
@@ -138,14 +138,14 @@ async function carregarSugestoesParaValidade() {
         // preenche o datalist
         const vistos = new Set();
         const unicos = [];
-        for (const nome of nomesEncontrados) {
-            const chave = normalizarNome(nome);
+        for (const item of nomesEncontrados) {
+            const chave = normalizarNome(item.nome);
             if (!chave || vistos.has(chave)) continue;
             vistos.add(chave);
-            unicos.push(nome);
+            unicos.push(item);
         }
         nomesSugestoes = unicos;
-        datalist.innerHTML = unicos.map(nome => `<option value="${nome}">`).join('');
+        datalist.innerHTML = unicos.map(item => `<option value="${item.nome}">`).join('');
         return nomesSugestoes;
         
     } catch (err) {
