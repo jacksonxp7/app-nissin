@@ -21,6 +21,20 @@ export async function getMarcasConfig() {
     } catch (e) { return {}; }
 }
 
+/* Marcas do Estoque Confiança (doc "configs/marcas_confianca",
+   separado do "marcas" do Estoque Tauste e do "geral" — o
+   SALVAR TUDO grava o geral com setDoc sem merge). Formato:
+   { marca: { ordem, visivel }, _excluidas: [marca, ...] }.
+   Sem doc salvo, a aba usa a config do Estoque Tauste. */
+export async function getMarcasConfiancaConfig() {
+    const userSessao = JSON.parse(localStorage.getItem('sessao_ikeda'));
+    if (!userSessao) return {};
+    try {
+        const snap = await getDoc(doc(db, "usuarios", userSessao.nome, "configs", "marcas_confianca"));
+        return snap.exists() ? snap.data() : {};
+    } catch (e) { return {}; }
+}
+
 /* Lojas do Confiança, na ordem da grade do CPEweb (Consulta
    Preço Estoque). O nome vem da grade quando disponível; sem
    nome, a tela mostra "Loja NNN". */
@@ -183,14 +197,20 @@ export async function configs_screen() {
     const userSessao = JSON.parse(localStorage.getItem('sessao_ikeda'));
     if (!userSessao) return;
 
-    const [marcasFirebaseSnap, cfgMarcas, cfgGeral, cfgLojas] = await Promise.all([
+    const [marcasFirebaseSnap, cfgMarcas, cfgGeral, cfgLojas, marcasConfFirebaseSnap, cfgMarcasConfianca] = await Promise.all([
         getDocs(collection(db, 'produtos')),
         getMarcasConfig(),
         getConfigs(),
-        getLojasConfiancaConfig()
+        getLojasConfiancaConfig(),
+        getDocs(collection(db, 'confianca')),
+        getMarcasConfiancaConfig()
     ]);
 
     const marcasFirebase = marcasFirebaseSnap.docs.map(d => d.id);
+
+    // Marcas excluídas com o ✕ no card do Confiança. A exclusão
+    // vale até a marca ser adicionada de novo pelo campo abaixo.
+    let excluidasConf = [];
 
     // Preenche inputs
     const cAviso = el('cfg_dias_aviso');
@@ -246,6 +266,76 @@ export async function configs_screen() {
     // Inicializa o sistema manual
     initManualDrag(container);
 
+    // Marcas do Estoque Confiança: ordem + visibilidade próprias,
+    // separadas do Estoque Tauste. Lista = união das marcas que
+    // estão no banco com as que já foram salvas no config (marca
+    // adicionada à mão continua na lista mesmo sem produto).
+    // Sem config salva, usa a mesma ordem/visibilidade da config
+    // do Tauste, para a aba continuar igual a hoje.
+    const marcasConfFirebase = marcasConfFirebaseSnap.docs.map(d => d.id);
+    const cfgConfRaw = cfgMarcasConfianca || {};
+    const temCfgConf = Object.keys(cfgConfRaw).length > 0;
+    const cfgConf = temCfgConf ? cfgConfRaw : cfgMarcas;
+    excluidasConf = Array.isArray(cfgConfRaw._excluidas) ? [...cfgConfRaw._excluidas] : [];
+    const todasMarcasConf = [...new Set([
+        ...marcasConfFirebase,
+        ...Object.keys(cfgConfRaw).filter(k => !k.startsWith('_'))
+    ])].filter(m => !excluidasConf.includes(m));
+    const marcasConfOrdenadas = todasMarcasConf.sort((a, b) => {
+        const ordemA = cfgConf[a]?.ordem ?? 999;
+        const ordemB = cfgConf[b]?.ordem ?? 999;
+        return ordemA - ordemB;
+    });
+
+    const containerConf = el('lista_marcas_confianca_sortable');
+    if (containerConf) {
+        const linhaMarcaConf = (marca) => `
+        <div class="marca_item" data-marca="${marca}" style="display:flex; align-items:center; justify-content:space-between; padding:5px 15px; background:white; margin-bottom:10px; border-radius:12px; border:1px solid #ddd;">
+            <div style="display:flex; align-items:center; flex:1;">
+                <div class="handle">☰</div>
+                <span style="font-weight:bold; color:#2c3e50;">${marca.toUpperCase()}</span>
+            </div>
+            <button type="button" class="btn_excluir_marca" title="Excluir marca" style="background:none; border:none; font-size:18px; color:#e74c3c; cursor:pointer; padding:0 8px;">✕</button>
+            <input type="checkbox" class="check_visivel" style="width:22px; height:22px; cursor:pointer;" ${cfgConf[marca]?.visivel !== false ? 'checked' : ''}>
+        </div>`;
+        containerConf.innerHTML = marcasConfOrdenadas.map(linhaMarcaConf).join('');
+        initManualDrag(containerConf);
+
+        // ✕ exclui a linha da lista (e da aba). Se a marca tiver
+        // produtos no banco ela só volta à lista se for adicionada
+        // de novo pelo campo abaixo; para só esconder da aba,
+        // desmarque o checkbox.
+        containerConf.addEventListener('click', (e) => {
+            const btn = e.target.closest('.btn_excluir_marca');
+            if (!btn) return;
+            const item = btn.closest('.marca_item');
+            if (!item) return;
+            excluidasConf.push(item.dataset.marca);
+            item.remove();
+        });
+
+        // Adicionar marca por nome (vale também para trazer de
+        // volta uma marca excluída com o ✕).
+        const inputNovaMarcaConf = el('nova_marca_confianca');
+        const btnAddMarcaConf = el('add_marca_confianca');
+        if (inputNovaMarcaConf && btnAddMarcaConf) {
+            btnAddMarcaConf.onclick = () => {
+                const nome = inputNovaMarcaConf.value.trim().toLowerCase();
+                if (!nome) return;
+                if (containerConf.querySelector(`[data-marca="${nome}"]`)) {
+                    inputNovaMarcaConf.value = '';
+                    return;
+                }
+                const idx = excluidasConf.indexOf(nome);
+                if (idx !== -1) excluidasConf.splice(idx, 1);
+                const div = document.createElement('div');
+                div.innerHTML = linhaMarcaConf(nome).trim();
+                containerConf.appendChild(div.firstElementChild);
+                inputNovaMarcaConf.value = '';
+            };
+        }
+    }
+
     // Lojas Confiança: marca/desmarca quais lojas aparecem na
     // aba Estoque Confiança (sem arrastar — só liga/desliga).
     const containerLojas = el('lista_lojas_sortable');
@@ -282,6 +372,17 @@ export async function configs_screen() {
                     tema: lerTemaAtual()
                 };
 
+                const marcasConfObj = {};
+                const containerConf = el('lista_marcas_confianca_sortable');
+                if (containerConf) {
+                    containerConf.querySelectorAll('.marca_item').forEach((item, index) => {
+                        const nomeMarca = item.dataset.marca;
+                        const estaVisivel = item.querySelector('.check_visivel').checked;
+                        marcasConfObj[nomeMarca] = { ordem: index + 1, visivel: estaVisivel };
+                    });
+                    if (excluidasConf.length) marcasConfObj._excluidas = [...excluidasConf];
+                }
+
                 const lojasObj = {};
                 const containerLojas = el('lista_lojas_sortable');
                 if (containerLojas) {
@@ -292,6 +393,7 @@ export async function configs_screen() {
 
                 await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "geral"), geralObj);
                 await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "marcas"), marcasObj);
+                await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "marcas_confianca"), marcasConfObj);
                 await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "lojas"), lojasObj);
 
                 const { rodarEstoqueCompleto } = await import('./estoque.js');

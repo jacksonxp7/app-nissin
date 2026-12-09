@@ -1,5 +1,5 @@
 import { db } from './firebase.js';
-import { getMarcasConfig, getLojasConfiancaConfig, lojasVisiveis, LOJAS_CONFIANCA, nomeLoja } from './configs.js';
+import { getMarcasConfig, getMarcasConfiancaConfig, getLojasConfiancaConfig, lojasVisiveis, LOJAS_CONFIANCA, nomeLoja } from './configs.js';
 
 
 /**
@@ -27,7 +27,12 @@ export async function rodarEstoqueConfianca() {
 
     // 1. IMPORTANTE: Usar AWAIT aqui para pegar os dados reais, não uma Promise
 
-    const cfgMarcas = await getMarcasConfig();
+    // Marcas do Confiança têm config própria (configs/marcas_confianca).
+    // Sem config salva, usa a do Estoque Tauste (a aba continua
+    // igual a hoje até ele salvar a nova config).
+    const cfgConfRaw = await getMarcasConfiancaConfig();
+    const cfgMarcas = Object.keys(cfgConfRaw).length ? cfgConfRaw : await getMarcasConfig();
+    const excluidasConf = Array.isArray(cfgConfRaw._excluidas) ? cfgConfRaw._excluidas : [];
 
     // Lojas que aparecem no cartão (config "Lojas Confiança";
     // sem config, só 175 e 183, como antes).
@@ -54,6 +59,9 @@ export async function rodarEstoqueConfianca() {
     listaCategorias = listaCategorias
 
       .filter(cat => {
+
+        // Marca excluída com o ✕ na config não aparece na aba
+        if (excluidasConf.includes(cat)) return false;
 
         // Se não existir config, mostra por padrão (visivel: true)
 
