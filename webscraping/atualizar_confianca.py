@@ -10,12 +10,24 @@ Roda todo dia pelo workflow .github/workflows/atualizar-estoque-confianca.yml:
      que vêm dos Secrets do repo) — estoque de TODAS as lojas da grade
      (mapa `estoques`) e preço nas lojas 175 e 183, um PLU por vez;
   4) grava no Firestore só os campos que mudaram (PATCH com updateMask);
-  5) grava atualizar-resumo.json com o resumo da corrida.
+  5) grava atualizar-resumo.json com o resumo da corrida;
+  6) antes de tudo isso, processa a fila `fila_marcas`: marcas que o
+     Jackson adicionou no card "Marcas — Estoque Confiança" do app.
+     Para cada marca pendente, busca o termo no site da Confiança e cria
+     os produtos novos em confianca/{marca}/itens com estoque do CPEweb
+     (mapa `estoques` de todas as lojas). Se não achar nada no site,
+     remove a marca da config do usuário que adicionou.
+
+  --somente-fila  processa só a fila e sai (workflow de 30 em 30 min).
+                  Sem nada na fila, termina sem nem abrir o navegador.
 
 Uso local (para testar antes de subir):
   CPEWEB_USER=... CPEWEB_PASS=... python3 webscraping/atualizar_confianca.py [--dry-run]
 
   --dry-run  só mostra o que mudaria, não grava nada no Firestore.
+
+  --somente-fila  processa só a fila de marcas e sai (sem a atualização
+                  completa). Usado pelo workflow processar-marcas-pendentes.
 
 Nenhuma credencial vai para o código nem para os logs: a senha do CPEweb vem
 de variável de ambiente e a apiKey do Firebase é lida de scripts/firebase.js
@@ -28,6 +40,7 @@ import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -248,6 +261,203 @@ def ler_doc(key, categoria, doc_id):
 
 
 # --------------------------------------------------------------------------
+# Fila de marcas (fila_marcas) — marcas adicionadas no app
+# --------------------------------------------------------------------------
+def listar_fila_marcas(key):
+    """Lê a coleção fila_marcas (pedidos do app, um doc por marca).
+    Retorna lista de {id, marca, usuario, status, criado_em}."""
+    url = f"{FIRESTORE_BASE}/fila_marcas?pageSize=100&key={key}"
+    with urllib.request.urlopen(url, timeout=30) as r:
+        d = json.load(r)
+    fila = []
+    for doc in d.get("documents", []):
+        f = doc.get("fields", {})
+        fila.append({"id": doc["name"].split("/")[-1],
+                     "marca": fv(f, "marca"),
+                     "usuario": fv(f, "usuario"),
+                     "status": fv(f, "status"),
+                     "criado_em": fv(f, "criado_em")})
+    return fila
+
+
+def apagar_doc(key, colecao_path, doc_id):
+    """DELETE de um doc (tolerante a 404)."""
+    url = (f"{FIRESTORE_BASE}/{colecao_path}/"
+           f"{urllib.parse.quote(doc_id, safe='')}?key={key}")
+    req = urllib.request.Request(url, method="DELETE")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            r.read()
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+
+
+def criar_doc_confianca(key, categoria, doc_id, fields):
+    """POST criando o doc (documentId = SKU). 409 = já existe (outra
+    rodada criou antes) — nesse caso devolve False e segue."""
+    url = (f"{FIRESTORE_BASE}/confianca/"
+           f"{urllib.parse.quote(categoria, safe='')}"
+           f"/itens?documentId={urllib.parse.quote(doc_id, safe='')}"
+           f"&key={key}")
+    payload = json.dumps({"fields": fields}).encode()
+    req = urllib.request.Request(url, data=payload, method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            r.read()
+        return True
+    except urllib.error.HTTPError as e:
+        if e.code == 409:
+            log(f"    doc {categoria}/{doc_id} já existe (409) — pulando")
+            return False
+        raise
+
+
+def ler_doc_generico(key, path):
+    """GET de um doc qualquer (path sem a base). None se não existe."""
+    url = f"{FIRESTORE_BASE}/{path}?key={key}"
+    try:
+        with urllib.request.urlopen(url, timeout=30) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise
+
+
+def patch_doc_generico(key, path, updates, masks):
+    """PATCH genérico. Campo que está no mask mas não em `updates` é
+    APAGADO do doc (comportamento documentado do REST do Firestore)."""
+    q = "&".join(f"updateMask.fieldPaths={m}" for m in masks)
+    url = f"{FIRESTORE_BASE}/{path}?{q}&key={key}"
+    payload = json.dumps({"fields": updates}).encode()
+    req = urllib.request.Request(url, data=payload, method="PATCH",
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        r.read()
+
+
+def remover_marca_usuario(key, usuario, marca):
+    """Tira a marca do doc configs/marcas_confianca do usuário e a põe
+    em _excluidas, para ela sumir do card de config (e da aba)."""
+    if not usuario:
+        log("  sem usuário na fila — não dá para remover da config")
+        return
+    path = (f"usuarios/{urllib.parse.quote(usuario, safe='')}"
+            f"/configs/marcas_confianca")
+    doc = ler_doc_generico(key, path)
+    if not doc:
+        return
+    fields = doc.get("fields", {})
+    excluidas = []
+    if "_excluidas" in fields:
+        for v in fields["_excluidas"].get("arrayValue", {}).get("values", []):
+            if v.get("stringValue"):
+                excluidas.append(v["stringValue"])
+    if marca not in excluidas:
+        excluidas.append(marca)
+    updates = {"_excluidas": {"arrayValue": {"values": [
+        {"stringValue": m} for m in excluidas]}}}
+    # `marca` vai só no mask (sem valor): o campo é apagado do doc.
+    patch_doc_generico(key, path, updates, ["_excluidas", marca])
+    log(f"  '{marca}' removida da config de {usuario}")
+
+
+def processar_fila_marcas(key, cpe, pagina, docs_existentes, resumo_fila,
+                          dry_run):
+    """Processa as marcas pendentes em fila_marcas: busca a marca no site,
+    cria os produtos novos em confianca/{marca}/itens com estoque do CPEweb
+    (todas as lojas) e, se não achar nada, remove a marca da config do
+    usuário que adicionou. `docs_existentes` é o dict sku->info da aba
+    (só leitura, para não duplicar SKUs que já estão lá)."""
+    fila = listar_fila_marcas(key)
+    pendentes = [f for f in fila
+                 if (f.get("status") or "pendente") == "pendente"]
+    pendentes.sort(key=lambda f: f.get("criado_em") or "")
+    log(f"fila de marcas: {len(pendentes)} pendente(s)")
+    for item in pendentes:
+        marca = (item.get("marca") or "").strip().lower()
+        usuario = (item.get("usuario") or "").strip()
+        if not marca or not re.fullmatch(r"[a-z0-9][a-z0-9 &.'\-]*", marca):
+            log(f"  fila: marca inválida '{marca}' — descartando")
+            apagar_doc(key, "fila_marcas", item["id"])
+            resumo_fila["descartadas"] += 1
+            continue
+        log(f"fila: marca '{marca}' (de {usuario or '?'}) — buscando no site...")
+        site = raspar_site_requests([marca])
+        if site is None or not site:
+            log(f"  requests não trouxe nada para '{marca}' — tentando Playwright")
+            site = raspar_site_playwright(pagina, [marca]) if pagina else {}
+        disponiveis = {s: p for s, p in (site or {}).items()
+                       if p.get("disponivel")}
+        novos = {s: p for s, p in disponiveis.items()
+                 if s not in docs_existentes}
+        log(f"  '{marca}': {len(site or {})} no site, "
+            f"{len(disponiveis)} disponíveis, {len(novos)} novos")
+        if not disponiveis:
+            # Não achou nada: exclui a marca da config do usuário e da fila.
+            log(f"  '{marca}': nada no site — removendo a marca")
+            remover_marca_usuario(key, usuario, marca)
+            apagar_doc(key, "fila_marcas", item["id"])
+            resumo_fila["removidas_sem_resultado"].append(marca)
+            continue
+        criados = 0
+        falhas_cpe = 0
+        for sku, p in sorted(novos.items()):
+            fields = {
+                "nome": {"stringValue": p["nome"]},
+                "preco": {"stringValue": fmt_preco(p["preco"])},
+                "marca": {"stringValue": marca},
+                "tipo": {"stringValue": marca},
+                "sku": {"stringValue": sku},
+                "disponivel": {"booleanValue": True},
+            }
+            if p.get("imagem"):
+                fields["imagem"] = {"stringValue": p["imagem"]}
+            try:
+                st = cpe.consultar(sku)
+                if st.get("fora_de_linha"):
+                    fields["estoque175"] = {"integerValue": 0}
+                    fields["estoque183"] = {"integerValue": 0}
+                    fields["preco175"] = {"doubleValue": 0.0}
+                    fields["preco183"] = {"doubleValue": 0.0}
+                    fields["estoques"] = {"mapValue": {"fields": {
+                        l: {"integerValue": 0} for l in LOJAS_TODAS}}}
+                else:
+                    fields["estoque175"] = {"integerValue":
+                                            int(st.get("estoque175", 0))}
+                    fields["estoque183"] = {"integerValue":
+                                            int(st.get("estoque183", 0))}
+                    fields["preco175"] = {"doubleValue":
+                                          float(st.get("preco175", 0.0))}
+                    fields["preco183"] = {"doubleValue":
+                                          float(st.get("preco183", 0.0))}
+                    if st.get("estoques"):
+                        fields["estoques"] = {"mapValue": {"fields": {
+                            l: {"integerValue": int(q)}
+                            for l, q in sorted(st["estoques"].items())}}}
+            except Exception as e:
+                # Cria o produto mesmo sem estoque; a atualização diária
+                # completa o estoque na próxima rodada.
+                log(f"    PLU {sku}: CPEweb falhou ({e}) — criando sem estoque")
+                falhas_cpe += 1
+            if dry_run:
+                log(f"    DRY RUN criaria confianca/{marca}/itens/{sku}: "
+                    f"{p['nome']}")
+            elif criar_doc_confianca(key, marca, sku, fields):
+                criados += 1
+            time.sleep(SLEEP_CPEWEB)
+        if not dry_run:
+            apagar_doc(key, "fila_marcas", item["id"])
+        resumo_fila["marcas_processadas"].append(
+            {"marca": marca, "produtos_novos": criados,
+             "cpeweb_falhas": falhas_cpe})
+        log(f"  '{marca}': {criados} produto(s) novo(s) criado(s)")
+    return resumo_fila
+
+
+# --------------------------------------------------------------------------
 # Site da Confiança — raspagem das 16 buscas
 # --------------------------------------------------------------------------
 def parse_busca_html(html, busca):
@@ -334,16 +544,17 @@ def proxima_pagina_url(html, url_atual):
     return None
 
 
-def raspar_site_requests():
+def raspar_site_requests(buscas=None):
     """Raspagem com requests+BeautifulSoup. Retorna None se alguma busca
     falhar (HTTP != 200, bloqueio, erro de rede) — aí o chamador usa o
-    fallback com Playwright."""
+    fallback com Playwright. `buscas` permite raspar só um termo
+    (ex.: uma marca nova da fila)."""
     sess = requests.Session()
     sess.headers.update({"User-Agent": UA_CHROME,
                          "Accept-Language": "pt-BR,pt;q=0.9",
                          "Accept": "text/html,application/xhtml+xml"})
     todos = {}
-    for busca in BUSCAS:
+    for busca in (buscas or BUSCAS):
         url = url_busca(busca)
         for pagina_n in range(5):
             try:
@@ -367,11 +578,11 @@ def raspar_site_requests():
     return todos
 
 
-def raspar_site_playwright(pagina):
+def raspar_site_playwright(pagina, buscas=None):
     """Fallback: mesmo parser, mas carregando as páginas num Chromium de
     verdade (o site já bloqueou fetch simples com 403 antes)."""
     todos = {}
-    for busca in BUSCAS:
+    for busca in (buscas or BUSCAS):
         url = url_busca(busca)
         for pagina_n in range(5):
             pagina.goto(url, wait_until="domcontentloaded", timeout=60000)
@@ -632,6 +843,8 @@ def main():
         description="Atualiza a aba Estoque Confiança (site + CPEweb).")
     ap.add_argument("--dry-run", action="store_true",
                     help="só mostra o que mudaria, não grava no Firestore")
+    ap.add_argument("--somente-fila", action="store_true",
+                    help="processa só a fila de marcas e sai")
     args = ap.parse_args()
 
     usuario = os.environ.get("CPEWEB_USER")
@@ -651,6 +864,8 @@ def main():
         "cpeweb": {"consultados": 0, "ok": 0, "fora_de_linha": [],
                    "falhas": []},
         "atualizacoes": {"docs_atualizados": 0, "por_campo": {}},
+        "fila": {"marcas_processadas": [], "removidas_sem_resultado": [],
+                 "descartadas": 0},
         "erros": [],
     }
     codigo_saida = 0
@@ -670,6 +885,34 @@ def main():
             raise RuntimeError("nenhum doc com SKU lido do Firestore")
         resumo["firestore_docs"] = len(docs)
 
+        # Termos buscados no site: os 16 fixos + as marcas que já estão
+        # na aba (uma marca adicionada no app entra aqui sozinha e seus
+        # produtos continuam com nome/preço atualizados todo dia).
+        termos_site = list(dict.fromkeys(
+            list(BUSCAS) + sorted({i["categoria"] for i in docs.values()})))
+        resumo["site"]["buscas"] = len(termos_site)
+
+        # --- 1b. Somente fila: processa as marcas pendentes e sai ---
+        if args.somente_fila:
+            pendentes = [f for f in listar_fila_marcas(key)
+                         if (f.get("status") or "pendente") == "pendente"]
+            if not pendentes:
+                log("fila de marcas vazia — nada a fazer")
+                return 0
+            from playwright.sync_api import sync_playwright
+            with sync_playwright() as pw:
+                navegador = pw.chromium.launch(headless=True,
+                                               args=["--no-sandbox"])
+                pagina = navegador.new_page()
+                try:
+                    cpe = CPEWeb(pagina, usuario, senha)
+                    cpe.login()
+                    processar_fila_marcas(key, cpe, pagina, docs,
+                                          resumo["fila"], args.dry_run)
+                finally:
+                    navegador.close()
+            return 0
+
         # --- 2. Site da Confiança + 3. CPEweb (mesmo navegador) ---
         from playwright.sync_api import sync_playwright
         with sync_playwright() as pw:
@@ -677,12 +920,13 @@ def main():
                                            args=["--no-sandbox"])
             pagina = navegador.new_page()
             try:
-                log("Site da Confiança: raspando 16 buscas (requests)...")
-                site = raspar_site_requests()
+                log(f"Site da Confiança: raspando {len(termos_site)} buscas "
+                    f"(requests)...")
+                site = raspar_site_requests(termos_site)
                 if site is None or not site:
                     log("requests falhou/bloqueado ou não achou nada — "
                         "tentando via Playwright")
-                    site = raspar_site_playwright(pagina)
+                    site = raspar_site_playwright(pagina, termos_site)
                     resumo["site"]["metodo"] = "playwright"
                 else:
                     resumo["site"]["metodo"] = "requests"
@@ -704,6 +948,9 @@ def main():
                 log("CPEweb: login...")
                 cpe = CPEWeb(pagina, usuario, senha)
                 cpe.login()
+                # Marcas adicionadas no app aguardando raspagem.
+                processar_fila_marcas(key, cpe, pagina, docs,
+                                      resumo["fila"], args.dry_run)
                 estoque = {}
                 falhas_seguidas = 0
                 for idx, sku in enumerate(sorted(docs), 1):
@@ -862,6 +1109,8 @@ def main():
             "cpeweb_falhas": len(resumo["cpeweb"]["falhas"]),
             "docs_atualizados": resumo["atualizacoes"]["docs_atualizados"],
             "por_campo": resumo["atualizacoes"]["por_campo"],
+            "fila_marcas": len(resumo["fila"]["marcas_processadas"]),
+            "fila_removidas": resumo["fila"]["removidas_sem_resultado"],
         }, ensure_ascii=False))
 
     return codigo_saida
