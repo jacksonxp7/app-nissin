@@ -1,6 +1,6 @@
 import { el, toque } from './utils.js';
 import { db } from './firebase.js';
-import { doc, setDoc, getDoc, collection, getDocs } from "https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore.js";
+import { doc, setDoc, getDoc, collection, getDocs, deleteDoc } from "https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore.js";
 import { lerTemaAtual, initTemaControls } from './tema.js';
 
 export async function getConfigs() {
@@ -311,6 +311,8 @@ export async function configs_screen() {
             const item = btn.closest('.marca_item');
             if (!item) return;
             excluidasConf.push(item.dataset.marca);
+            // Se a marca ainda estava aguardando raspagem, cancela o pedido.
+            deleteDoc(doc(db, 'fila_marcas', item.dataset.marca)).catch(() => {});
             item.remove();
         });
 
@@ -332,6 +334,19 @@ export async function configs_screen() {
                 div.innerHTML = linhaMarcaConf(nome).trim();
                 containerConf.appendChild(div.firstElementChild);
                 inputNovaMarcaConf.value = '';
+                // Avisa o robô: ele busca a marca no site da Confiança e
+                // cria os produtos (com estoque) — em até ~30 min, ou na
+                // atualização diária das 08:00. Se não achar nada, o robô
+                // tira a marca da lista sozinho. Marca que já tem produtos
+                // no banco não precisa de raspagem.
+                if (!marcasConfFirebase.includes(nome)) {
+                    setDoc(doc(db, 'fila_marcas', nome), {
+                        marca: nome,
+                        usuario: userSessao.nome,
+                        status: 'pendente',
+                        criado_em: new Date().toISOString()
+                    }).catch(() => {});
+                }
             };
         }
     }
