@@ -197,20 +197,31 @@ export async function configs_screen() {
     const userSessao = JSON.parse(localStorage.getItem('sessao_ikeda'));
     if (!userSessao) return;
 
-    const [marcasFirebaseSnap, cfgMarcas, cfgGeral, cfgLojas, marcasConfFirebaseSnap, cfgMarcasConfianca] = await Promise.all([
+    const [marcasFirebaseSnap, cfgMarcas, cfgGeral, cfgLojas, marcasConfFirebaseSnap, cfgMarcasConfianca, filaMarcasSnap] = await Promise.all([
         getDocs(collection(db, 'produtos')),
         getMarcasConfig(),
         getConfigs(),
         getLojasConfiancaConfig(),
         getDocs(collection(db, 'confianca')),
-        getMarcasConfiancaConfig()
+        getMarcasConfiancaConfig(),
+        getDocs(collection(db, 'fila_marcas'))
     ]);
 
     const marcasFirebase = marcasFirebaseSnap.docs.map(d => d.id);
 
     // Marcas excluídas com o ✕ no card do Confiança. A exclusão
-    // vale até a marca ser adicionada de novo pelo campo abaixo.
+    // de verdade (produtos incluídos) acontece no SALVAR TUDO;
+    // até lá a marca só some da lista. Vale até a marca ser
+    // adicionada de novo pelo campo abaixo.
     let excluidasConf = [];
+    // Marcas marcadas com o ✕ para exclusão de verdade no salvar.
+    const marcasParaExcluir = new Set();
+    // Marcas com pedido pendente em 'fila_marcas' (aguardando
+    // raspagem). Atualizado ao adicionar/excluir e após o salvar.
+    let filaPendentes = new Set();
+    // Montada junto com a lista do Confiança; o SALVAR usa ela
+    // para recolocar uma marca na lista se a exclusão falhar.
+    let linhaMarcaConf = () => '';
 
     // Preenche inputs
     const cAviso = el('cfg_dias_aviso');
@@ -273,6 +284,11 @@ export async function configs_screen() {
     // Sem config salva, usa a mesma ordem/visibilidade da config
     // do Tauste, para a aba continuar igual a hoje.
     const marcasConfFirebase = marcasConfFirebaseSnap.docs.map(d => d.id);
+    filaPendentes = new Set(
+        filaMarcasSnap.docs
+            .filter(d => (d.data().status || 'pendente') === 'pendente')
+            .map(d => d.id)
+    );
     const cfgConfRaw = cfgMarcasConfianca || {};
     const temCfgConf = Object.keys(cfgConfRaw).length > 0;
     const cfgConf = temCfgConf ? cfgConfRaw : cfgMarcas;
@@ -287,32 +303,78 @@ export async function configs_screen() {
         return ordemA - ordemB;
     });
 
+    // Selo de estado da marca no Confiança: "Aguardando raspagem"
+    // (pedido em fila_marcas, sem produtos ainda) ou "Pronta"
+    // (já tem produtos em 'confianca'). Sem selo quando a marca
+    // está só na config, sem pedido e sem produtos.
+    const badgeMarcaConf = (marca) => {
+        if (filaPendentes.has(marca)) {
+            return `<span class="badge_marca_conf" style="font-size:11px; font-weight:bold; color:#92400e; background:#fef3c7; padding:2px 8px; border-radius:10px; white-space:nowrap;">Aguardando raspagem</span>`;
+        }
+        if (marcasConfFirebase.includes(marca)) {
+            return `<span class="badge_marca_conf" style="font-size:11px; font-weight:bold; color:#166534; background:#dcfce7; padding:2px 8px; border-radius:10px; white-space:nowrap;">Pronta</span>`;
+        }
+        return '';
+    };
+
+    // Relê a fila e atualiza os selos sem recarregar a página.
+    // Chamado depois do SALVAR TUDO.
+    const atualizarBadgesConf = async () => {
+        try {
+            const snap = await getDocs(collection(db, 'fila_marcas'));
+            filaPendentes = new Set(
+                snap.docs
+                    .filter(d => (d.data().status || 'pendente') === 'pendente')
+                    .map(d => d.id)
+            );
+            const cc = el('lista_marcas_confianca_sortable');
+            if (!cc) return;
+            cc.querySelectorAll('.marca_item').forEach((item) => {
+                const marca = item.dataset.marca;
+                const selo = item.querySelector('.badge_marca_conf');
+                const html = badgeMarcaConf(marca);
+                if (selo) {
+                    if (html) selo.outerHTML = html;
+                    else selo.remove();
+                } else if (html) {
+                    const nomeSpan = item.querySelector('span');
+                    if (nomeSpan) nomeSpan.insertAdjacentHTML('afterend', html);
+                }
+            });
+        } catch (e) { /* selo desatualizado não pode falhar o salvar */ }
+    };
+
     const containerConf = el('lista_marcas_confianca_sortable');
     if (containerConf) {
-        const linhaMarcaConf = (marca) => `
+        linhaMarcaConf = (marca) => `
         <div class="marca_item" data-marca="${marca}" style="display:flex; align-items:center; justify-content:space-between; padding:5px 15px; background:white; margin-bottom:10px; border-radius:12px; border:1px solid #ddd;">
             <div style="display:flex; align-items:center; flex:1;">
                 <div class="handle">☰</div>
                 <span style="font-weight:bold; color:#2c3e50;">${marca.toUpperCase()}</span>
+                ${badgeMarcaConf(marca)}
             </div>
-            <button type="button" class="btn_excluir_marca" title="Excluir marca" style="background:none; border:none; font-size:18px; color:#e74c3c; cursor:pointer; padding:0 8px;">✕</button>
+            <button type="button" class="btn_excluir_marca" title="Excluir marca de verdade (apaga os produtos ao salvar)" style="background:none; border:none; font-size:18px; color:#e74c3c; cursor:pointer; padding:0 8px;">✕</button>
             <input type="checkbox" class="check_visivel" style="width:22px; height:22px; cursor:pointer;" ${cfgConf[marca]?.visivel !== false ? 'checked' : ''}>
         </div>`;
         containerConf.innerHTML = marcasConfOrdenadas.map(linhaMarcaConf).join('');
         initManualDrag(containerConf);
 
-        // ✕ exclui a linha da lista (e da aba). Se a marca tiver
-        // produtos no banco ela só volta à lista se for adicionada
-        // de novo pelo campo abaixo; para só esconder da aba,
-        // desmarque o checkbox.
+        // ✕ marca a marca para exclusão de verdade: no SALVAR TUDO
+        // os produtos em confianca/{marca}/itens e o doc da marca
+        // são apagados do banco, junto com o pedido na fila. Até
+        // salvar, a linha só some da lista. Para só esconder a
+        // marca da aba sem apagar os produtos, desmarque o checkbox.
         containerConf.addEventListener('click', (e) => {
             const btn = e.target.closest('.btn_excluir_marca');
             if (!btn) return;
             const item = btn.closest('.marca_item');
             if (!item) return;
-            excluidasConf.push(item.dataset.marca);
+            const marca = item.dataset.marca;
+            marcasParaExcluir.add(marca);
+            excluidasConf.push(marca);
+            filaPendentes.delete(marca);
             // Se a marca ainda estava aguardando raspagem, cancela o pedido.
-            deleteDoc(doc(db, 'fila_marcas', item.dataset.marca)).catch(() => {});
+            deleteDoc(doc(db, 'fila_marcas', marca)).catch(() => {});
             item.remove();
         });
 
@@ -330,6 +392,11 @@ export async function configs_screen() {
                 }
                 const idx = excluidasConf.indexOf(nome);
                 if (idx !== -1) excluidasConf.splice(idx, 1);
+                marcasParaExcluir.delete(nome);
+                // O selo da linha nova já nasce como "Aguardando
+                // raspagem" quando a marca ainda não tem produtos.
+                const precisaRaspagem = !marcasConfFirebase.includes(nome);
+                if (precisaRaspagem) filaPendentes.add(nome);
                 const div = document.createElement('div');
                 div.innerHTML = linhaMarcaConf(nome).trim();
                 containerConf.appendChild(div.firstElementChild);
@@ -338,8 +405,9 @@ export async function configs_screen() {
                 // cria os produtos (com estoque) — em até ~30 min, ou na
                 // atualização diária das 08:00. Se não achar nada, o robô
                 // tira a marca da lista sozinho. Marca que já tem produtos
-                // no banco não precisa de raspagem.
-                if (!marcasConfFirebase.includes(nome)) {
+                // no banco não precisa de raspagem. Clique em SALVAR TUDO
+                // para a marca não se perder ao recarregar a página.
+                if (precisaRaspagem) {
                     setDoc(doc(db, 'fila_marcas', nome), {
                         marca: nome,
                         usuario: userSessao.nome,
@@ -406,6 +474,47 @@ export async function configs_screen() {
                     });
                 }
 
+                // Exclusão de verdade (só 'confianca', nunca 'produtos'):
+                // apaga os itens e o doc da marca, o pedido na fila, e
+                // tira a marca da config que será gravada abaixo. Se
+                // alguma exclusão falhar, aborta o salvar, recoloca a
+                // marca na lista e avisa — nada é gravado pela metade.
+                if (marcasParaExcluir.size) {
+                    const falhasExcluir = [];
+                    for (const marca of [...marcasParaExcluir]) {
+                        try {
+                            const itensSnap = await getDocs(collection(db, 'confianca', marca, 'itens'));
+                            for (const itemDoc of itensSnap.docs) {
+                                await deleteDoc(itemDoc.ref);
+                            }
+                            await deleteDoc(doc(db, 'confianca', marca));
+                            await deleteDoc(doc(db, 'fila_marcas', marca)).catch(() => {});
+                            delete marcasConfObj[marca];
+                            const iEx = excluidasConf.indexOf(marca);
+                            if (iEx !== -1) excluidasConf.splice(iEx, 1);
+                            marcasParaExcluir.delete(marca);
+                        } catch (errExcluir) {
+                            falhasExcluir.push(marca);
+                        }
+                    }
+                    // A lista de excluídas pode ter mudado na exclusão acima.
+                    if (excluidasConf.length) marcasConfObj._excluidas = [...excluidasConf];
+                    else delete marcasConfObj._excluidas;
+                    if (falhasExcluir.length) {
+                        const ccSalvar = el('lista_marcas_confianca_sortable');
+                        for (const marca of falhasExcluir) {
+                            if (ccSalvar && !ccSalvar.querySelector(`[data-marca="${marca}"]`)) {
+                                const div = document.createElement('div');
+                                div.innerHTML = linhaMarcaConf(marca).trim();
+                                ccSalvar.appendChild(div.firstElementChild);
+                            }
+                        }
+                        btn.innerText = "ERRO AO EXCLUIR";
+                        setTimeout(() => { btn.innerText = "SALVAR TUDO"; }, 2500);
+                        return;
+                    }
+                }
+
                 await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "geral"), geralObj);
                 await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "marcas"), marcasObj);
                 await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "marcas_confianca"), marcasConfObj);
@@ -417,6 +526,7 @@ export async function configs_screen() {
                 await rodarEstoqueCompleto();
                 validadesfunc();
                 await rodarEstoqueConfianca();
+                await atualizarBadgesConf();
                 if (typeof toque === 'function') toque('mario_coin_s');
                 btn.innerText = "SALVO ✓";
                 setTimeout(() => { btn.innerText = "SALVAR TUDO"; }, 2500);
