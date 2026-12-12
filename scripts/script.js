@@ -1,5 +1,5 @@
 import { header } from './header.js';
-import { verificar_login, pushvalidade } from './login.js';
+import { verificar_login, pushvalidade } from './login.js?v=1';
 import { abastecer_screen } from './abastecimento.js?v=1';
 import { rodarEstoqueCompleto } from './estoque.js';
 import { rodarEstoqueConfianca } from './estoque-confianca.js?v=2';
