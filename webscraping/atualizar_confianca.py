@@ -183,14 +183,14 @@ def listar_docs_confianca(key):
         corpo = {
             "structuredQuery": {
                 "from": [{"collectionId": "itens", "allDescendants": True}],
-                "where": {"compositeFilter": {"op": "AND", "filters": [
-                    {"fieldFilter": {"field": {"fieldPath": "__name__"},
-                                     "op": "GREATER_THAN_OR_EQUAL",
-                                     "value": {"referenceValue": prefixo}}},
-                    {"fieldFilter": {"field": {"fieldPath": "__name__"},
-                                     "op": "LESS_THAN",
-                                     "value": {"referenceValue": prefixo[:-1] + "0"}}},
-                ]}},
+                # Sem filtro em __name__: referenceValue precisa
+                # apontar para um documento; "confianca/" é coleção
+                # e o Firestore responde HTTP 400 (a consulta caía
+                # sempre no fallback de categorias conhecidas, que
+                # não inclui marcas novas). O filtro por
+                # confianca/{categoria}/itens é feito no cliente
+                # (a consulta traz também produtos/{marca}/itens,
+                # do Tauste).
                 "orderBy": [{"field": {"fieldPath": "__name__"},
                              "direction": "ASCENDING"}],
                 "limit": 500,
@@ -210,8 +210,12 @@ def listar_docs_confianca(key):
             if not doc:
                 continue
             achados += 1
+            if not doc["name"].startswith(prefixo):
+                continue
             partes = doc["name"].split("/")
             # .../documents/confianca/{categoria}/itens/{id}
+            if len(partes) < 4 or partes[-2] != "itens":
+                continue
             categoria = partes[-3]
             doc_id = partes[-1]
             sku = fv(doc.get("fields", {}), "sku")
@@ -343,22 +347,70 @@ def garantir_doc_marca(key, marca):
         r.read()
 
 
+def listar_marcas_config_usuarios(key):
+    """Marcas que os usuários têm configuradas (configs/marcas_confianca).
+
+    Rede de segurança do auto-conserto: mesmo que a listagem de produtos
+    caia no fallback de categorias conhecidas, uma marca nova configurada
+    no app (ex.: dori) continua candidata a ganhar o doc-pai."""
+    marcas = set()
+    url = f"{FIRESTORE_BASE}/usuarios?pageSize=100&key={key}"
+    with urllib.request.urlopen(url, timeout=30) as r:
+        d = json.load(r)
+    for doc in d.get("documents", []):
+        usuario = doc["name"].split("/")[-1]
+        try:
+            cfg = ler_doc_generico(
+                key,
+                f"usuarios/{urllib.parse.quote(usuario, safe='')}"
+                f"/configs/marcas_confianca")
+        except Exception:
+            continue
+        for campo in (cfg or {}).get("fields", {}):
+            if campo != "_excluidas":
+                marcas.add(campo)
+    return marcas
+
+
+def marca_tem_itens(key, marca):
+    """True se confianca/{marca}/itens tem pelo menos um produto."""
+    url = (f"{FIRESTORE_BASE}/confianca/"
+           f"{urllib.parse.quote(marca, safe='')}/itens"
+           f"?pageSize=1&key={key}")
+    with urllib.request.urlopen(url, timeout=30) as r:
+        d = json.load(r)
+    return bool(d.get("documents"))
+
+
 def garantir_docs_marcas(key, docs, dry_run):
     """Cria os docs-pai que faltam para marcas que já têm itens.
 
     Conserta marcas adicionadas pelo app cujos produtos foram criados em
     confianca/{marca}/itens sem o doc-pai confianca/{marca} — sem ele a
-    marca não aparece no Estoque Confiança nem ganha o selo "Pronta"."""
-    categorias = sorted({i["categoria"] for i in docs.values()})
-    if not categorias:
+    marca não aparece no Estoque Confiança nem ganha o selo "Pronta".
+    Candidatas: categorias com itens + marcas configuradas pelos
+    usuários. Só cria o doc-pai se a marca já tiver produtos, para não
+    marcar como "Pronta" uma marca ainda aguardando raspagem."""
+    candidatas = {i["categoria"] for i in docs.values()}
+    try:
+        candidatas |= listar_marcas_config_usuarios(key)
+    except Exception as e:
+        log(f"  não deu para ler configs dos usuários ({e}) — seguindo")
+    if not candidatas:
         return
     try:
         existentes = listar_marcas_confianca(key)
     except Exception as e:
         log(f"  não deu para listar docs-pai de confianca ({e}) — seguindo")
         return
-    for marca in categorias:
+    for marca in sorted(candidatas):
         if marca in existentes:
+            continue
+        try:
+            if not marca_tem_itens(key, marca):
+                continue
+        except Exception as e:
+            log(f"  marca '{marca}': não deu para checar itens ({e})")
             continue
         log(f"  marca '{marca}': doc confianca/{marca} faltava — "
             f"{'criaria' if dry_run else 'criando'}")
@@ -940,7 +992,15 @@ def main():
             docs = listar_docs_confianca(key)
             log(f"  consulta por grupo: {len(docs)} docs")
         except Exception as e:
-            log(f"  consulta por grupo falhou ({e}); tentando por categoria")
+            detalhe = ""
+            if isinstance(e, urllib.error.HTTPError):
+                try:
+                    detalhe = " " + e.read().decode(
+                        "utf-8", "replace")[:300]
+                except Exception:
+                    pass
+            log(f"  consulta por grupo falhou ({e}){detalhe}; "
+                f"tentando por categoria")
             docs = listar_docs_por_categoria(key)
             log(f"  por categoria: {len(docs)} docs")
         if not docs:
