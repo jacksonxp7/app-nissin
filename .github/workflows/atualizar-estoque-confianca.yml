@@ -5,7 +5,7 @@ name: Atualizar Estoque Confiança
 # das lojas 175 e 183) e grava no Firestore. O app só lê o Firestore.
 on:
   schedule:
-    - cron: "0 11 * * *" # 11:00 UTC = 08:00 em Brasília, todo dia
+    - cron: "0 8 * * *" # 11:00 UTC = 08:00 em Brasília, todo dia
   workflow_dispatch: # permite rodar manualmente na aba Actions
 
 permissions:
