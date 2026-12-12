@@ -1,7 +1,7 @@
 
 import { el, toque } from './utils.js';
 import { db } from './firebase.js';
-import { getConfigs } from './configs.js';
+import { getConfigs } from './configs.js?v=6';
 import { diasAteVencimento } from './validade.js';
 import { doc, getDoc, setDoc, updateDoc, collection, getDocs } from "https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore.js";
 
@@ -115,9 +115,9 @@ async function login() {
             localStorage.setItem('sessao_ikeda', JSON.stringify({ nome: user }));
             toque('mario_coin_s');
             await verificar_login();
-            const { validadesfunc, reagendarTodasValidades } = await import('./validade.js');
+            const { validadesfunc, reagendarTodasValidades } = await import('./validade.js?v=3');
             const { giro_vendas_screen } = await import('./giro.js');
-            const { configs_screen } = await import('./configs.js');
+            const { configs_screen } = await import('./configs.js?v=6');
             const { layout } = await import('./layout.js');
             const { chat_screen } = await import('./chat.js');
             await validadesfunc();
@@ -192,13 +192,16 @@ function renderizarPerfil(user) {
             <input type="file" id="input_file_fallback" style="display:none;" accept="image/*">
         </div>
     `;
-    // Evento de Sair - sem confirm e sem recarregar
+    // Evento de Sair: apaga a sessão e recarrega a página, para a
+    // próxima conta começar do zero — sem sobrar tela nem permissão
+    // da conta anterior (ex.: trocar de admin para login comum
+    // mantinha o adicionar/excluir marca visível).
     const btnSair = el('logout_btn');
     if (btnSair) {
-        btnSair.addEventListener('click', async () => {
+        btnSair.addEventListener('click', () => {
             localStorage.removeItem('sessao_ikeda');
-            await verificar_login();
-        });    
+            location.reload();
+        });
         btnSair.onmouseover = () => btnSair.style.background = '#c0392b';
         btnSair.onmouseout = () => btnSair.style.background = '#e74c3c';
     }
