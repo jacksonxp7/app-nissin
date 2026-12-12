@@ -32,6 +32,62 @@ export function normalizarConfig(dados) {
     return { ...d, diasAviso, horarios };
 }
 
+/* Seções recolhíveis de Configurações — só UI, por aparelho.
+   O estado (recolhido/expandido) fica no localStorage e não
+   vai para o Firestore. Padrão: tudo expandido, para nada
+   ficar escondido sem a usuária ter escolhido esconder. */
+const CHAVE_CARDS_COLAPSADOS = 'ikeda_config_cards_colapsados';
+
+function lerCardsColapsados() {
+    try {
+        const v = JSON.parse(localStorage.getItem(CHAVE_CARDS_COLAPSADOS));
+        return Array.isArray(v) ? new Set(v.filter(x => typeof x === 'string')) : new Set();
+    } catch (e) { return new Set(); }
+}
+
+/* Aplica o estado salvo a todos os cards (seta ▸/▾, classe
+   que esconde o corpo e aria-expanded). */
+function aplicarEstadoColapso() {
+    const colapsados = lerCardsColapsados();
+    document.querySelectorAll('#configs .config_card[data-card]').forEach(card => {
+        const recolhido = colapsados.has(card.dataset.card);
+        card.classList.toggle('config_colapsado', recolhido);
+        const btn = card.querySelector('.config_card_toggle');
+        if (btn) {
+            btn.textContent = recolhido ? '▸' : '▾';
+            btn.setAttribute('aria-expanded', String(!recolhido));
+            btn.title = recolhido ? 'Expandir' : 'Minimizar';
+        }
+    });
+}
+
+function alternarCardConfig(card) {
+    if (!card || !card.dataset.card) return;
+    const colapsados = lerCardsColapsados();
+    if (colapsados.has(card.dataset.card)) colapsados.delete(card.dataset.card);
+    else colapsados.add(card.dataset.card);
+    try { localStorage.setItem(CHAVE_CARDS_COLAPSADOS, JSON.stringify([...colapsados])); } catch (e) { /* preferência local não pode falhar a tela */ }
+    aplicarEstadoColapso();
+}
+
+/* Liga o recolher/expandir (uma vez só): um clique no cabeçalho
+   (h3) do card alterna só aquele card. Os controles ficam no
+   corpo do card, fora do h3 — salvar, excluir, arrastar, tema e
+   os demais botões não disparam o recolher. Delegado na seção
+   #configs, então sobrevive às remontagens das listas. */
+let colapsoConfigInicializado = false;
+function initColapsoConfig() {
+    if (colapsoConfigInicializado) return;
+    const secao = document.getElementById('configs');
+    if (!secao) return;
+    colapsoConfigInicializado = true;
+    secao.addEventListener('click', (e) => {
+        const header = e.target.closest('.config_card > h3');
+        if (!header) return;
+        alternarCardConfig(header.closest('.config_card'));
+    });
+}
+
 export async function getConfigs() {
     const userSessao = JSON.parse(localStorage.getItem('sessao_ikeda'));
     if (!userSessao) return { ...CONFIG_PADRAO, horarios: [...CONFIG_PADRAO.horarios] };
@@ -226,6 +282,11 @@ export async function configs_screen() {
     const userSessao = JSON.parse(localStorage.getItem('sessao_ikeda'));
     if (!userSessao) return;
 
+    // Seções recolhíveis (só UI): liga o clique no cabeçalho
+    // e aplica o estado salvo neste aparelho.
+    initColapsoConfig();
+    aplicarEstadoColapso();
+
     const [marcasFirebaseSnap, cfgMarcas, cfgGeral, cfgLojas, marcasConfFirebaseSnap, cfgMarcasConfianca, filaMarcasSnap] = await Promise.all([
         getDocs(collection(db, 'produtos')),
         getMarcasConfig(),
@@ -284,6 +345,20 @@ export async function configs_screen() {
             .handle:active { cursor: grabbing; }
         `;
         document.head.appendChild(style);
+    }
+
+    // Estilos do recolher/expandir dos cards de Configurações
+    // (injetados aqui, como o estilo do arraste acima).
+    if (!document.getElementById('config-collapse-style')) {
+        const styleColapso = document.createElement('style');
+        styleColapso.id = 'config-collapse-style';
+        styleColapso.innerHTML = `
+            #configs .config_card > h3 { cursor: pointer; user-select: none; }
+            #configs .config_card_toggle { background: none; border: none; font-size: 18px; line-height: 1; padding: 0 8px 0 0; color: inherit; cursor: pointer; }
+            #configs .config_card.config_colapsado .config_card_corpo { display: none; }
+            #configs .config_card.config_colapsado > h3 { margin-bottom: 0; border-bottom: none; padding-bottom: 0; }
+        `;
+        document.head.appendChild(styleColapso);
     }
 
     // Ordena
@@ -591,4 +666,8 @@ export async function configs_screen() {
             }
         };
     }
+
+    // Reaplica o estado recolhido/expandido após a montagem
+    // (as listas são recriadas por innerHTML).
+    aplicarEstadoColapso();
 }
