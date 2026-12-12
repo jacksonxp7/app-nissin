@@ -5,6 +5,21 @@ import { lerTemaAtual, initTemaControls } from './tema.js';
 
 const CONFIG_PADRAO = { diasAviso: 7, horarios: ["07:00"] };
 
+/* Administradores que podem adicionar/excluir marca no Estoque
+   Confiança. Para os outros logins, o campo de adicionar, o ✕ de
+   excluir e o link "Rodar raspagem agora" não aparecem — o resto
+   do card fica (ordenar e mostrar/esconder marca na própria tela,
+   que é config de cada usuário e não afeta os outros). */
+const ADMINS_MARCAS_CONFIANCA = ['avenidasp', 'avenidaap'];
+
+function ehAdminMarcasConfianca() {
+    try {
+        const s = JSON.parse(localStorage.getItem('sessao_ikeda'));
+        return !!s && ADMINS_MARCAS_CONFIANCA.includes(
+            String(s.nome || '').trim().toLowerCase());
+    } catch (e) { return false; }
+}
+
 /* Horário válido: "HH:MM", de 00:00 a 23:59. */
 const REGEX_HORARIO = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -282,6 +297,9 @@ export async function configs_screen() {
     const userSessao = JSON.parse(localStorage.getItem('sessao_ikeda'));
     if (!userSessao) return;
 
+    // Adicionar/excluir marca no Confiança: só administradores.
+    const adminMarcas = ehAdminMarcasConfianca();
+
     // Seções recolhíveis (só UI): liga o clique no cabeçalho
     // e aplica o estado salvo neste aparelho.
     initColapsoConfig();
@@ -457,7 +475,7 @@ export async function configs_screen() {
                 <span style="font-weight:bold; color:#2c3e50;">${marca.toUpperCase()}</span>
                 ${badgeMarcaConf(marca)}
             </div>
-            <button type="button" class="btn_excluir_marca" title="Excluir marca de verdade (apaga os produtos ao salvar)" style="background:none; border:none; font-size:18px; color:#e74c3c; cursor:pointer; padding:0 8px;">✕</button>
+            ${adminMarcas ? '<button type="button" class="btn_excluir_marca" title="Excluir marca de verdade (apaga os produtos ao salvar)" style="background:none; border:none; font-size:18px; color:#e74c3c; cursor:pointer; padding:0 8px;">✕</button>' : ''}
             <input type="checkbox" class="check_visivel" style="width:22px; height:22px; cursor:pointer;" ${cfgConf[marca]?.visivel !== false ? 'checked' : ''}>
         </div>`;
         containerConf.innerHTML = marcasConfOrdenadas.map(linhaMarcaConf).join('');
@@ -469,6 +487,7 @@ export async function configs_screen() {
         // salvar, a linha só some da lista. Para só esconder a
         // marca da aba sem apagar os produtos, desmarque o checkbox.
         containerConf.addEventListener('click', (e) => {
+            if (!adminMarcas) return;
             const btn = e.target.closest('.btn_excluir_marca');
             if (!btn) return;
             const item = btn.closest('.marca_item');
@@ -486,8 +505,20 @@ export async function configs_screen() {
         // volta uma marca excluída com o ✕).
         const inputNovaMarcaConf = el('nova_marca_confianca');
         const btnAddMarcaConf = el('add_marca_confianca');
+        // Sem ser administrador, some a linha de adicionar marca e o
+        // link "Rodar raspagem agora".
+        if (inputNovaMarcaConf && inputNovaMarcaConf.parentElement) {
+            inputNovaMarcaConf.parentElement.style.display =
+                adminMarcas ? 'flex' : 'none';
+        }
+        const linkRaspagem = el('rodar_raspagem_agora');
+        if (linkRaspagem && linkRaspagem.parentElement) {
+            linkRaspagem.parentElement.style.display =
+                adminMarcas ? '' : 'none';
+        }
         if (inputNovaMarcaConf && btnAddMarcaConf) {
             btnAddMarcaConf.onclick = () => {
+                if (!adminMarcas) return;
                 const nome = inputNovaMarcaConf.value.trim().toLowerCase();
                 if (!nome) return;
                 if (containerConf.querySelector(`[data-marca="${nome}"]`)) {
