@@ -1,6 +1,8 @@
 
 import { el, toque } from './utils.js';
 import { db } from './firebase.js';
+import { getConfigs } from './configs.js';
+import { diasAteVencimento } from './validade.js';
 import { doc, getDoc, setDoc, updateDoc, collection, getDocs } from "https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore.js";
 
 // Tenta pegar os plugins do Capacitor ou define como objeto vazio para evitar erros
@@ -19,7 +21,6 @@ export async function verificar_login() {
 
         const docSnap = await getDoc(doc(db, "usuarios", userSessao.nome));
         renderizarPerfil(docSnap.exists() ? docSnap.data() : userSessao);
-        pushvalidade();
     } else {
         // DESLOGADO
         if (menuIcon) menuIcon.classList.add('hide');
@@ -114,12 +115,13 @@ async function login() {
             localStorage.setItem('sessao_ikeda', JSON.stringify({ nome: user }));
             toque('mario_coin_s');
             await verificar_login();
-            const { validadesfunc } = await import('./validade.js');
+            const { validadesfunc, reagendarTodasValidades } = await import('./validade.js');
             const { giro_vendas_screen } = await import('./giro.js');
             const { configs_screen } = await import('./configs.js');
             const { layout } = await import('./layout.js');
             const { chat_screen } = await import('./chat.js');
             await validadesfunc();
+            await reagendarTodasValidades();
             await giro_vendas_screen();
             await configs_screen();
             await layout();
@@ -277,17 +279,18 @@ export async function pushvalidade() {
     const userSessao = JSON.parse(localStorage.getItem('sessao_ikeda'));
     if (!container || !userSessao) return;
 
+    const config = await getConfigs();
     const snap = await getDocs(collection(db, "usuarios", userSessao.nome, "validades"));
-    const hoje = new Date();
-    hoje.setHours(0, 0, 0, 0);
     container.innerHTML = '';
 
     let alertas = [];
     snap.forEach(d => {
         const item = d.data();
-        const dataVal = new Date(item.validade + 'T12:00:00');
-        const dias = Math.ceil((dataVal - hoje) / 86400000);
-        if (dias <= 10) alertas.push({ ...item, dias });
+        const dias = diasAteVencimento(item.validade);
+        if (Number.isNaN(dias)) return;
+        // Mostra o que vence dentro do prazo configurado — e o que
+        // já venceu (dias negativo).
+        if (dias <= config.diasAviso) alertas.push({ ...item, dias });
     });
 
     if (alertas.length === 0) {
@@ -310,8 +313,8 @@ export async function pushvalidade() {
 
     mostrar.forEach(a => {
         const div = document.createElement('div');
-        div.className = a.dias <= 0 ? 'alerta-validade-venceu' : 'alerta-validade';
-        div.textContent = `${a.dias <= 0 ? '❌' : '⚠️'} ${a.nome} (${a.dias}d)`;
+        div.className = a.dias < 0 ? 'alerta-validade-venceu' : 'alerta-validade';
+        div.textContent = `${a.dias < 0 ? '❌' : '⚠️'} ${a.nome} (${a.dias}d)`;
         container.appendChild(div);
     });
 

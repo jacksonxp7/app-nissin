@@ -3,7 +3,7 @@ import { verificar_login, pushvalidade } from './login.js';
 import { abastecer_screen } from './abastecimento.js?v=1';
 import { rodarEstoqueCompleto } from './estoque.js';
 import { rodarEstoqueConfianca } from './estoque-confianca.js?v=2';
-import { validadesfunc } from './validade.js?v=2';
+import { validadesfunc, reagendarTodasValidades } from './validade.js?v=3';
 import { rodarDashboard } from './dashboard.js';
 import { giro_vendas_screen } from './giro.js';
 import { configs_screen } from './configs.js?v=4';
@@ -34,6 +34,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         await configs_screen();
         await layout();
         await pushvalidade(); // Agora busca os alertas na nuvem
+        await reagendarTodasValidades(); // Reagenda os avisos com a config atual (dias/horários)
         chat_screen();
     }
 });
