@@ -3,13 +3,42 @@ import { db } from './firebase.js';
 import { doc, setDoc, getDoc, collection, getDocs, deleteDoc } from "https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore.js";
 import { lerTemaAtual, initTemaControls } from './tema.js';
 
+const CONFIG_PADRAO = { diasAviso: 7, horarios: ["07:00"] };
+
+/* Horário válido: "HH:MM", de 00:00 a 23:59. */
+const REGEX_HORARIO = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/* Devolve só horários válidos, sem duplicatas, na ordem informada. */
+export function normalizarHorarios(horarios) {
+    const vistos = new Set();
+    const validos = [];
+    for (const h of (Array.isArray(horarios) ? horarios : [])) {
+        const s = String(h || '').trim();
+        if (!REGEX_HORARIO.test(s) || vistos.has(s)) continue;
+        vistos.add(s);
+        validos.push(s);
+    }
+    return validos;
+}
+
+/* Normaliza a config de notificações: diasAviso é número >= 0
+   (0 vale 0 — antes "0" virava 7) e horarios é um array de
+   horários válidos (se o campo não existir no doc, usa o padrão). */
+export function normalizarConfig(dados) {
+    const d = (dados && typeof dados === 'object') ? dados : {};
+    const dias = Number(d.diasAviso);
+    const diasAviso = Number.isFinite(dias) && dias >= 0 ? Math.floor(dias) : CONFIG_PADRAO.diasAviso;
+    const horarios = Array.isArray(d.horarios) ? normalizarHorarios(d.horarios) : [...CONFIG_PADRAO.horarios];
+    return { ...d, diasAviso, horarios };
+}
+
 export async function getConfigs() {
     const userSessao = JSON.parse(localStorage.getItem('sessao_ikeda'));
-    if (!userSessao) return { diasAviso: 7, horarios: ["07:00"] };
+    if (!userSessao) return { ...CONFIG_PADRAO, horarios: [...CONFIG_PADRAO.horarios] };
     try {
         const snap = await getDoc(doc(db, "usuarios", userSessao.nome, "configs", "geral"));
-        return snap.exists() ? snap.data() : { diasAviso: 7, horarios: ["07:00"] };
-    } catch (e) { return { diasAviso: 7, horarios: ["07:00"] }; }
+        return snap.exists() ? normalizarConfig(snap.data()) : { ...CONFIG_PADRAO, horarios: [...CONFIG_PADRAO.horarios] };
+    } catch (e) { return { ...CONFIG_PADRAO, horarios: [...CONFIG_PADRAO.horarios] }; }
 }
 
 export async function getMarcasConfig() {
@@ -226,7 +255,7 @@ export async function configs_screen() {
     // Preenche inputs
     const cAviso = el('cfg_dias_aviso');
     const cHoras = el('cfg_horarios');
-    if (cAviso) cAviso.value = cfgGeral.diasAviso || 7;
+    if (cAviso) cAviso.value = Number.isFinite(cfgGeral.diasAviso) ? cfgGeral.diasAviso : 7;
     if (cHoras) cHoras.value = (cfgGeral.horarios || []).join(', ');
     // Preenche e liga os controles de tema (cor, letra, tamanho)
     initTemaControls(cfgGeral.tema);
@@ -449,9 +478,26 @@ export async function configs_screen() {
                     marcasObj[nomeMarca] = { ordem: index + 1, visivel: estaVisivel };
                 });
 
+                // diasAviso: 0 vale 0 (antes "0" virava 7).
+                const diasRaw = parseInt(el('cfg_dias_aviso').value, 10);
+                const diasAviso = Number.isFinite(diasRaw) && diasRaw >= 0 ? diasRaw : 7;
+                // Horários: só "HH:MM" válidos, sem duplicatas.
+                const horariosRaw = el('cfg_horarios').value.split(',').map(h => h.trim()).filter(h => h !== "");
+                const horarios = normalizarHorarios(horariosRaw);
+                const horariosInvalidos = horariosRaw.filter(h => !horarios.includes(h));
+                if (horariosRaw.length && !horarios.length) {
+                    alert('Horário de notificação inválido: use o formato HH:MM, por exemplo "07:00, 13:00". Nada foi salvo — corrija e clique em SALVAR TUDO de novo.');
+                    btn.innerText = "SALVAR TUDO";
+                    btn.disabled = false;
+                    return;
+                }
+                if (horariosInvalidos.length) {
+                    alert('Horário(s) ignorado(s) por ser(em) inválido(s): ' + horariosInvalidos.join(', ') + '. Use o formato HH:MM, por exemplo "07:00".');
+                }
+
                 const geralObj = {
-                    diasAviso: parseInt(el('cfg_dias_aviso').value) || 7,
-                    horarios: el('cfg_horarios').value.split(',').map(h => h.trim()).filter(h => h !== ""),
+                    diasAviso,
+                    horarios,
                     tema: lerTemaAtual()
                 };
 
@@ -521,12 +567,19 @@ export async function configs_screen() {
                 await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "lojas"), lojasObj);
 
                 const { rodarEstoqueCompleto } = await import('./estoque.js');
-                const { validadesfunc } = await import('./validade.js?v=2');
+                const { validadesfunc, reagendarTodasValidades } = await import('./validade.js?v=3');
                 const { rodarEstoqueConfianca } = await import('./estoque-confianca.js?v=1');
                 await rodarEstoqueCompleto();
                 validadesfunc();
                 await rodarEstoqueConfianca();
                 await atualizarBadgesConf();
+                // Reagenda os avisos com a config nova (dias/horários)
+                // — sem isso, mudar a config não afetava os itens
+                // já cadastrados.
+                const reag = await reagendarTodasValidades();
+                if (reag && reag.motivo === 'permissao') {
+                    alert('Configurações salvas! ⚠️ As notificações de validade estão desligadas no celular: libere a permissão de notificações nas configurações do Android para ser avisado.');
+                }
                 if (typeof toque === 'function') toque('mario_coin_s');
                 btn.innerText = "SALVO ✓";
                 setTimeout(() => { btn.innerText = "SALVAR TUDO"; }, 2500);

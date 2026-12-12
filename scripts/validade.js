@@ -1,6 +1,6 @@
 import { el, hojeISO, toque } from './utils.js';
 import { anexarSugestoes } from './sugestoes.js?v=1';
-import { getConfigs, getMarcasConfig } from './configs.js'; // Importado getMarcasConfig
+import { getConfigs, getMarcasConfig, normalizarHorarios } from './configs.js'; // Importado getMarcasConfig
 import { db } from './firebase.js'; // Importado db
 import { 
     collection, 
@@ -30,11 +30,37 @@ let pdfResumo = '';
 /* Nomes dos produtos para o dropdown de sugestões (seção 3) */
 let nomesSugestoes = [];
 let validadesCarregadas = []; // validades do usuário, para a pesquisa filtrar sem buscar de novo
+let diasAvisoAtual = 7; // diasAviso da config, usado no destaque amarelo da lista
 
 /* Minúsculas sem acento e sem espaços duplos, para comparar
    nomes dos dois estoques e para a pesquisa da lista. */
 function normalizarNome(s) {
     return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+/* Dias (calendário) entre hoje e a data ISO (YYYY-MM-DD).
+   Hoje = 0, amanhã = 1, ontem = -1. É a MESMA conta no banner,
+   na lista e no agendador — antes o banner e a lista usavam
+   'T12:00:00' + Math.ceil e somavam +1 dia em tudo. */
+export function diasAteVencimento(dataISO) {
+    const dataVal = new Date(String(dataISO || '') + 'T00:00:00');
+    if (isNaN(dataVal)) return NaN;
+    const hoje = new Date();
+    hoje.setHours(0, 0, 0, 0);
+    return Math.round((dataVal - hoje) / 86400000);
+}
+
+/* ID estável por validade + data do aviso (0..2.000.000.000).
+   Antes era Math.random() — impossível cancelar ou atualizar um
+   aviso, e duas validades podiam colidir no sorteio. */
+export function idNotificacaoValidade(idValidade, dataAlvoISO) {
+    const chave = String(idValidade) + ':' + String(dataAlvoISO);
+    let h = 2166136261;
+    for (let i = 0; i < chave.length; i++) {
+        h ^= chave.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0) % 2000000000;
 }
 let pdfItens = [];       // itens do relatório, para a tabela HTML do modal
 let pdfTotalQtd = 0;
@@ -222,8 +248,10 @@ async function adicionarValidade() {
         // Salva SOMENTE na nuvem do usuário
         await setDoc(doc(db, "usuarios", userSessao.nome, "validades", idUnico), registro);
 
-        // Agenda avisos no celular (se for App)
-        agendarAvisosCapacitor(registro);
+        // Agenda avisos no celular (se for App). Se a permissão
+        // estiver negada, avisa em vez de falhar em silêncio.
+        const agendado = await agendarAvisosCapacitor(registro);
+        const avisoPermissao = agendado.motivo === 'permissao';
 
         // Feedback
         toque('mario_coin_s');
@@ -232,7 +260,9 @@ async function adicionarValidade() {
         validadeInput.value = '';
         
         carregarValidades();
-        alert("Validade salva com sucesso!");
+        alert(avisoPermissao
+            ? "Validade salva com sucesso! ⚠️ Mas as notificações estão desligadas: libere a permissão de notificações nas configurações do Android para ser avisado antes do vencimento."
+            : "Validade salva com sucesso!");
 
     } catch (error) {
         alert("Erro ao salvar: " + error.message);
@@ -259,6 +289,8 @@ async function carregarValidades() {
 
         // Guarda a lista e desenha (aplicando a pesquisa, se houver).
         validadesCarregadas = snap.docs.map(docSnap => docSnap.data());
+        // A lista usa o diasAviso da config para o destaque amarelo.
+        diasAvisoAtual = (await getConfigs()).diasAviso;
         renderizarValidades();
     } catch (err) {
         tbody.innerHTML = '<tr><td colspan="4" style="color:red;">Erro ao carregar dados.</td></tr>';
@@ -290,19 +322,15 @@ function renderizarValidades() {
         return;
     }
 
-    const hoje = new Date();
-    hoje.setHours(0, 0, 0, 0);
-
     lista.forEach(item => {
-        const dataVal = new Date(item.validade + 'T12:00:00');
-        const dias = Math.ceil((dataVal - hoje) / 86400000);
+        const dias = diasAteVencimento(item.validade);
 
         const tr = document.createElement('tr');
 
         if (dias < 0) tr.style.backgroundColor = '#ffcccc'; // Vencido
-        else if (dias <= 7) tr.style.backgroundColor = '#fff3cd'; // Alerta crítico
+        else if (dias <= diasAvisoAtual) tr.style.backgroundColor = '#fff3cd'; // Dentro do prazo de aviso
 
-        tr.ondblclick = () => removerValidade(item.id, item.nome);
+        tr.ondblclick = () => removerValidade(item);
 
         tr.innerHTML = `
             <td style="padding:12px; border-bottom:1px solid #eee;">${item.nome}</td>
@@ -319,13 +347,16 @@ function renderizarValidades() {
 /* ============================================================
    6. REMOVER VALIDADE
 ============================================================ */
-async function removerValidade(id, nome) {
+async function removerValidade(item) {
     const userSessao = JSON.parse(localStorage.getItem('sessao_ikeda'));
     if (!userSessao) return;
 
-    if (confirm(`Deseja excluir permanentemente a validade de "${nome}"?`)) {
+    if (confirm(`Deseja excluir permanentemente a validade de "${item.nome}"?`)) {
         try {
-            await deleteDoc(doc(db, "usuarios", userSessao.nome, "validades", String(id)));
+            // Cancela os avisos agendados desta validade antes de
+            // apagar — senão eles continuam disparando.
+            await cancelarAvisosValidade(item);
+            await deleteDoc(doc(db, "usuarios", userSessao.nome, "validades", String(item.id)));
             toque('decide_s');
             carregarValidades();
         } catch (e) {
@@ -771,36 +802,58 @@ function montarPdfValidades(dados) {
 /* ============================================================
    8. NOTIFICAÇÕES LOCAIS (CAPACITOR)
 ============================================================ */
-async function agendarAvisosCapacitor(item) {
-    if (!LocalNotifications) return;
 
-    const config = await getConfigs();
-    const permission = await LocalNotifications.requestPermissions();
-    if (permission.display !== 'granted') return;
+/* Pede a permissão só quando ela ainda não foi decidida; se o
+   usuário já negou, não insiste (o aviso aparece quando ele
+   tenta agendar de novo, em adicionarValidade / Configurações). */
+async function garantirPermissaoNotificacoes() {
+    try {
+        if (typeof LocalNotifications.checkPermissions === 'function') {
+            const atual = await LocalNotifications.checkPermissions();
+            if (atual.display === 'granted') return true;
+            if (atual.display === 'denied') return false;
+        }
+        const pedido = await LocalNotifications.requestPermissions();
+        return pedido.display === 'granted';
+    } catch (e) {
+        console.warn('Não foi possível verificar a permissão de notificações:', e);
+        return false;
+    }
+}
 
-    const dataVal = new Date(item.validade + 'T00:00:00');
-    const hoje = new Date();
-    const diffDias = Math.ceil((dataVal - hoje) / 86400000);
-    const limiteAviso = config.diasAviso || 7;
+/* Agenda os avisos de UM item (só o miolo, sem pedir permissão).
+   Retorna quantos avisos foram agendados. */
+async function agendarAvisosItem(item, config) {
+    const diffDias = diasAteVencimento(item.validade);
+    if (Number.isNaN(diffDias)) return 0;
+    const limiteAviso = config.diasAviso;
+    const horarios = normalizarHorarios(config.horarios);
+    if (!horarios.length) return 0;
 
+    const agora = new Date();
     let notifications = [];
 
-    config.horarios.forEach((horaStr) => {
+    horarios.forEach((horaStr) => {
         const [h, m] = horaStr.split(':');
-        
+
         for (let i = 0; i <= limiteAviso; i++) {
             const diasRestantes = diffDias - i;
-            if (diasRestantes < 0) continue;
+            // Só agenda dentro da janela de aviso: item que vence
+            // em 30 dias não recebe "Vence em 30 dias" hoje.
+            if (diasRestantes < 0 || diasRestantes > limiteAviso) continue;
 
             const dataAlvo = new Date();
             dataAlvo.setDate(dataAlvo.getDate() + i);
-            dataAlvo.setHours(parseInt(h), parseInt(m), 0, 0);
+            dataAlvo.setHours(parseInt(h, 10), parseInt(m, 10), 0, 0);
 
-            if (dataAlvo > new Date()) {
+            if (dataAlvo > agora) {
+                const dataAlvoISO = dataAlvo.getFullYear() + '-'
+                    + String(dataAlvo.getMonth() + 1).padStart(2, '0') + '-'
+                    + String(dataAlvo.getDate()).padStart(2, '0');
                 notifications.push({
                     title: "⚠️ Alerta de Validade",
                     body: `${item.nome}: Vence em ${diasRestantes} dias (${item.validade.split('-').reverse().join('/')})`,
-                    id: Math.floor(Math.random() * 1000000),
+                    id: idNotificacaoValidade(item.id, dataAlvoISO),
                     schedule: { at: dataAlvo },
                     android: { importance: 'high', smallIcon: 'ic_stat_name', color: '#f39c12' }
                 });
@@ -810,5 +863,99 @@ async function agendarAvisosCapacitor(item) {
 
     if (notifications.length > 0) {
         await LocalNotifications.schedule({ notifications });
+    }
+    return notifications.length;
+}
+
+/* Agenda os avisos de um item. Retorna { ok, agendados, motivo }:
+   motivo 'sem-plugin' (web, sem notificação de sistema),
+   'permissao' (negada) ou 'erro'. */
+async function agendarAvisosCapacitor(item) {
+    if (!LocalNotifications) return { ok: false, motivo: 'sem-plugin', agendados: 0 };
+
+    try {
+        const config = await getConfigs();
+        if (!await garantirPermissaoNotificacoes()) {
+            console.warn('Permissão de notificações negada: nenhum aviso agendado para "' + item.nome + '".');
+            return { ok: false, motivo: 'permissao', agendados: 0 };
+        }
+        const agendados = await agendarAvisosItem(item, config);
+        return { ok: true, motivo: '', agendados };
+    } catch (e) {
+        console.warn('Falha ao agendar avisos de validade:', e);
+        return { ok: false, motivo: 'erro', agendados: 0 };
+    }
+}
+
+/* Cancela TODOS os avisos pendentes (qualquer item). Usado pelo
+   reagendamento: antes de agendar tudo de novo, limpa o que já
+   existe para não duplicar — inclusive avisos da versão antiga,
+   que tinham IDs aleatórios e não dá para cancelar um por um. */
+async function cancelarTodosAvisos() {
+    if (!LocalNotifications) return;
+    try {
+        if (typeof LocalNotifications.getPending !== 'function') return;
+        const pendentes = await LocalNotifications.getPending();
+        const lista = (pendentes && pendentes.notifications) || [];
+        if (lista.length) {
+            await LocalNotifications.cancel({ notifications: lista.map(n => ({ id: n.id })) });
+        }
+    } catch (e) {
+        console.warn('Não foi possível cancelar os avisos pendentes:', e);
+    }
+}
+
+/* IDs de todos os avisos possíveis de um item: as datas dos
+   avisos ficam sempre entre (vencimento - 365 dias) e o
+   vencimento, qualquer que tenha sido o diasAviso na época do
+   agendamento. */
+function idsAvisosValidade(item) {
+    const dataVal = new Date(String(item.validade || '') + 'T00:00:00');
+    if (isNaN(dataVal)) return [];
+    const ids = [];
+    const inicio = new Date(dataVal.getTime() - 365 * 86400000);
+    for (let d = inicio; d <= dataVal; d.setDate(d.getDate() + 1)) {
+        const iso = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        ids.push({ id: idNotificacaoValidade(item.id, iso) });
+    }
+    return ids;
+}
+
+/* Cancela os avisos de UMA validade (usado ao excluir). */
+async function cancelarAvisosValidade(item) {
+    if (!LocalNotifications || !item) return;
+    try {
+        const ids = idsAvisosValidade(item);
+        if (ids.length) await LocalNotifications.cancel({ notifications: ids });
+    } catch (e) {
+        console.warn('Não foi possível cancelar os avisos da validade excluída:', e);
+    }
+}
+
+/* Cancela tudo que está pendente e agenda de novo todas as
+   validades do usuário com a config atual. Chamado no login e
+   após SALVAR TUDO — é isso que faz a mudança de diasAviso /
+   horarios valer para os itens já cadastrados. */
+export async function reagendarTodasValidades() {
+    if (!LocalNotifications) return { ok: false, motivo: 'sem-plugin', agendados: 0 };
+    const userSessao = JSON.parse(localStorage.getItem('sessao_ikeda'));
+    if (!userSessao) return { ok: false, motivo: 'sem-sessao', agendados: 0 };
+
+    try {
+        const config = await getConfigs();
+        if (!await garantirPermissaoNotificacoes()) {
+            console.warn('Permissão de notificações negada: validades não foram reagendadas.');
+            return { ok: false, motivo: 'permissao', agendados: 0 };
+        }
+        await cancelarTodosAvisos();
+        const snap = await getDocs(query(collection(db, "usuarios", userSessao.nome, "validades"), orderBy("validade", "asc")));
+        let agendados = 0;
+        for (const d of snap.docs) {
+            agendados += await agendarAvisosItem(d.data(), config);
+        }
+        return { ok: true, motivo: '', agendados };
+    } catch (e) {
+        console.warn('Falha ao reagendar as validades:', e);
+        return { ok: false, motivo: 'erro', agendados: 0 };
     }
 }
