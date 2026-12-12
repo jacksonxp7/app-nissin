@@ -199,7 +199,8 @@
                         <input id="nova_marca_confianca" class="inpute" type="text" placeholder="Nome da marca (ex: lacta)" style="flex:1;">
                         <button id="add_marca_confianca" class="buttonadd" type="button">＋ ADICIONAR</button>
                     </div>
-                    <p style="font-size:12px; color:#888; margin:8px 2px 0;">Arraste ☰ para mudar a ordem. Desmarque para esconder a marca da aba Estoque Confiança. O ✕ exclui a marca da lista.</p>
+                    <p id="dica_marca_confianca" style="font-size:12px; color:#888; margin:8px 2px 0;">Arraste ☰ para mudar a ordem. Desmarque para esconder a marca da aba Estoque Confiança. O ✕ exclui a marca de verdade (produtos incluídos) ao clicar em SALVAR TUDO. Depois de adicionar uma marca, clique em SALVAR TUDO — sem salvar, ela some ao recarregar. A marca nova aparece no Estoque Confiança e nas sugestões de Validades depois que a raspagem rodar.</p>
+                    <p style="font-size:12px; color:#888; margin:8px 2px 0;">A raspagem automática de 30 em 30 minutos tem falhado — para processar uma marca nova agora, rode manualmente: <a id="rodar_raspagem_agora" href="https://github.com/jacksonxp7/app-nissin/actions/workflows/processar-marcas-pendentes.yml" target="_blank" rel="noopener">Rodar raspagem agora</a> (abre a aba Actions do GitHub; lá, clique em “Run workflow”).</p>
                 </div>
                 <div class="config_card">
                     <h3>🏪 Lojas Confiança</h3>
