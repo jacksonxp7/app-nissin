@@ -655,6 +655,26 @@ export async function configs_screen() {
                 if (reag && reag.motivo === 'permissao') {
                     alert('Configurações salvas! ⚠️ As notificações de validade estão desligadas no celular: libere a permissão de notificações nas configurações do Android para ser avisado.');
                 }
+                // Raspagem imediata das marcas aguardando (só as que
+                // estão em filaPendentes): grava UM pedido em
+                // 'gatilhos_raspagem' e a Cloud Function
+                // dispararRaspagemMarcas dispara o workflow
+                // "Processar Marcas Pendentes" (que raspa só a fila).
+                // Só acontece no SALVAR TUDO — marca adicionada e
+                // não salva não é raspada. Se gravar o gatilho
+                // falhar, o salvar NÃO falha: só não dispara agora
+                // (o agendamento de 30 min / diário continua valendo).
+                if (filaPendentes.size) {
+                    try {
+                        const gatilhoRef = doc(collection(db, 'gatilhos_raspagem'));
+                        await setDoc(gatilhoRef, {
+                            marcas: [...filaPendentes],
+                            usuario: userSessao.nome,
+                            criado_em: new Date().toISOString(),
+                            status: 'pendente'
+                        });
+                    } catch (eGatilho) { /* sem raspagem imediata desta vez */ }
+                }
                 if (typeof toque === 'function') toque('mario_coin_s');
                 btn.innerText = "SALVO ✓";
                 setTimeout(() => { btn.innerText = "SALVAR TUDO"; }, 2500);
