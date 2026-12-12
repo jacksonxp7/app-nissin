@@ -314,6 +314,61 @@ def criar_doc_confianca(key, categoria, doc_id, fields):
         raise
 
 
+def listar_marcas_confianca(key):
+    """IDs dos docs-pai da coleção confianca (confianca/{marca}).
+
+    O app lista as marcas do Estoque Confiança e o selo "Pronta" a partir
+    desses docs-pai. Uma marca que só tem docs em confianca/{marca}/itens
+    (sem o doc-pai) não aparece no app, mesmo com produtos no banco."""
+    url = f"{FIRESTORE_BASE}/confianca?pageSize=300&key={key}"
+    with urllib.request.urlopen(url, timeout=30) as r:
+        d = json.load(r)
+    return {doc["name"].split("/")[-1] for doc in d.get("documents", [])}
+
+
+def garantir_doc_marca(key, marca):
+    """Cria o doc-pai confianca/{marca} se ele ainda não existir.
+
+    PATCH com updateMask só no campo `marca`: cria o doc quando falta e
+    não apaga nada quando ele já existe."""
+    url = (f"{FIRESTORE_BASE}/confianca/"
+           f"{urllib.parse.quote(marca, safe='')}"
+           f"?updateMask.fieldPaths=marca&key={key}")
+    payload = json.dumps(
+        {"fields": {"marca": {"stringValue": marca}}}).encode()
+    req = urllib.request.Request(
+        url, data=payload, method="PATCH",
+        headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        r.read()
+
+
+def garantir_docs_marcas(key, docs, dry_run):
+    """Cria os docs-pai que faltam para marcas que já têm itens.
+
+    Conserta marcas adicionadas pelo app cujos produtos foram criados em
+    confianca/{marca}/itens sem o doc-pai confianca/{marca} — sem ele a
+    marca não aparece no Estoque Confiança nem ganha o selo "Pronta"."""
+    categorias = sorted({i["categoria"] for i in docs.values()})
+    if not categorias:
+        return
+    try:
+        existentes = listar_marcas_confianca(key)
+    except Exception as e:
+        log(f"  não deu para listar docs-pai de confianca ({e}) — seguindo")
+        return
+    for marca in categorias:
+        if marca in existentes:
+            continue
+        log(f"  marca '{marca}': doc confianca/{marca} faltava — "
+            f"{'criaria' if dry_run else 'criando'}")
+        if not dry_run:
+            try:
+                garantir_doc_marca(key, marca)
+            except Exception as e:
+                log(f"    falhou ao criar doc-pai de '{marca}' ({e})")
+
+
 def ler_doc_generico(key, path):
     """GET de um doc qualquer (path sem a base). None se não existe."""
     url = f"{FIRESTORE_BASE}/{path}?key={key}"
@@ -379,7 +434,7 @@ def processar_fila_marcas(key, cpe, pagina, docs_existentes, resumo_fila,
     for item in pendentes:
         marca = (item.get("marca") or "").strip().lower()
         usuario = (item.get("usuario") or "").strip()
-        if not marca or not re.fullmatch(r"[a-z0-9][a-z0-9 &.'\-]*", marca):
+        if not marca or not re.fullmatch(r"[a-z0-9à-öø-ÿ][a-z0-9à-öø-ÿ &.'\-]*", marca):
             log(f"  fila: marca inválida '{marca}' — descartando")
             apagar_doc(key, "fila_marcas", item["id"])
             resumo_fila["descartadas"] += 1
@@ -402,6 +457,13 @@ def processar_fila_marcas(key, cpe, pagina, docs_existentes, resumo_fila,
             apagar_doc(key, "fila_marcas", item["id"])
             resumo_fila["removidas_sem_resultado"].append(marca)
             continue
+        # Doc-pai confianca/{marca}: sem ele a marca não aparece no
+        # Estoque Confiança nem ganha o selo "Pronta" no app.
+        if not dry_run:
+            try:
+                garantir_doc_marca(key, marca)
+            except Exception as e:
+                log(f"  '{marca}': falhou ao garantir doc-pai ({e})")
         criados = 0
         falhas_cpe = 0
         for sku, p in sorted(novos.items()):
@@ -891,6 +953,10 @@ def main():
         termos_site = list(dict.fromkeys(
             list(BUSCAS) + sorted({i["categoria"] for i in docs.values()})))
         resumo["site"]["buscas"] = len(termos_site)
+
+        # Marcas com itens mas sem doc-pai não aparecem no app: cria os
+        # docs-pai que faltam antes de qualquer outra coisa.
+        garantir_docs_marcas(key, docs, args.dry_run)
 
         # --- 1b. Somente fila: processa as marcas pendentes e sai ---
         if args.somente_fila:
