@@ -1,4 +1,4 @@
-import { header } from './header.js?v=1';
+import { header } from './header.js?v=2';
 import { verificar_login, pushvalidade } from './login.js?v=1';
 import { abastecer_screen } from './abastecimento.js?v=1';
 import { rodarEstoqueCompleto } from './estoque.js';
