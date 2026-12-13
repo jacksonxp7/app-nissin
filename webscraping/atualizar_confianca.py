@@ -43,7 +43,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import requests
 from bs4 import BeautifulSoup
@@ -419,6 +419,139 @@ def garantir_docs_marcas(key, docs, dry_run):
                 garantir_doc_marca(key, marca)
             except Exception as e:
                 log(f"    falhou ao criar doc-pai de '{marca}' ({e})")
+
+
+# --------------------------------------------------------------------------
+# Chegou Mercadoria — aumento de quantidade vira registro de chegada
+# --------------------------------------------------------------------------
+def quantidades_anteriores(cur):
+    """Quantidade guardada por loja (mapa 'estoques'; docs antigos só
+    têm estoque175/estoque183). Loja sem quantidade conhecida fica de
+    fora: sem base de comparação, não dá para dizer que chegou."""
+    qtds = {}
+    atual = fv(cur, "estoques") or {}
+    if isinstance(atual, dict):
+        campos = atual.get("mapValue", {}).get("fields", {})
+        for loja, vv in campos.items():
+            try:
+                qtds[str(loja)] = int(vv.get("integerValue", 0))
+            except Exception:
+                pass
+    for loja in ("175", "183"):
+        if loja not in qtds:
+            v = fv(cur, f"estoque{loja}")
+            if v is not None:
+                qtds[loja] = int(v)
+    return qtds
+
+
+def detectar_chegadas(sku, info, st, site_item):
+    """Compara a quantidade guardada com a nova do CPEweb, loja a
+    loja. Aumento vira uma chegada: tinha X, ficou Y, chegou Y-X.
+    Produto novo (criado pela fila) não passa por aqui — só entra
+    aumento de produto que já existia."""
+    if not st or not st.get("estoques"):
+        return []
+    cur = info["fields"]
+    anteriores = quantidades_anteriores(cur)
+    nome = (site_item or {}).get("nome") or fv(cur, "nome") or ""
+    imagem = (site_item or {}).get("imagem") or fv(cur, "imagem") or ""
+    preco = (fmt_preco(site_item["preco"]) if site_item
+             else (fv(cur, "preco") or ""))
+    chegadas = []
+    for loja, qtd_nova in sorted(st["estoques"].items()):
+        loja = str(loja)
+        if loja not in anteriores:
+            continue
+        qtd_antes = anteriores[loja]
+        qtd_nova = int(qtd_nova)
+        if qtd_nova > qtd_antes:
+            chegadas.append({
+                "marca": info["categoria"],
+                "sku": str(sku),
+                "nome": nome,
+                "imagem": imagem,
+                "preco": preco,
+                "loja": loja,
+                "quantidade_anterior": qtd_antes,
+                "quantidade_nova": qtd_nova,
+                "chegou": qtd_nova - qtd_antes,
+            })
+    return chegadas
+
+
+def registrar_chegadas(key, chegadas, dry_run):
+    """Grava as chegadas na coleção 'chegadas' (aba Chegou
+    Mercadoria). Um doc por produto/loja/rodada."""
+    agora = datetime.now(timezone.utc).isoformat()
+    gravadas = 0
+    for c in chegadas:
+        log(f"  chegada: {c['marca']} | {c['sku']} | loja {c['loja']} | "
+            f"tinha {c['quantidade_anterior']} -> "
+            f"{c['quantidade_nova']} (chegou {c['chegou']})")
+        if dry_run:
+            continue
+        fields = {
+            "marca": {"stringValue": c["marca"]},
+            "sku": {"stringValue": c["sku"]},
+            "nome": {"stringValue": c["nome"]},
+            "preco": {"stringValue": str(c["preco"])},
+            "loja": {"stringValue": c["loja"]},
+            "quantidade_anterior": {
+                "integerValue": c["quantidade_anterior"]},
+            "quantidade_nova": {"integerValue": c["quantidade_nova"]},
+            "chegou": {"integerValue": c["chegou"]},
+            "criado_em": {"stringValue": agora},
+        }
+        if c["imagem"]:
+            fields["imagem"] = {"stringValue": c["imagem"]}
+        url = f"{FIRESTORE_BASE}/chegadas?key={key}"
+        payload = json.dumps({"fields": fields}).encode()
+        req = urllib.request.Request(
+            url, data=payload, method="POST",
+            headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                r.read()
+            gravadas += 1
+        except Exception as e:
+            log(f"    falhou ao gravar chegada {c['sku']}/{c['loja']} ({e})")
+    return gravadas
+
+
+def limpar_chegadas_antigas(key, dry_run, dias=5):
+    """Apaga registros de chegada com mais de `dias` dias (a aba só
+    mostra os últimos 5 dias). Roda em toda rodada, fila ou diária."""
+    try:
+        url = f"{FIRESTORE_BASE}/chegadas?pageSize=300&key={key}"
+        with urllib.request.urlopen(url, timeout=30) as r:
+            d = json.load(r)
+    except Exception as e:
+        log(f"  não deu para listar chegadas ({e}) — seguindo")
+        return
+    limite = datetime.now(timezone.utc) - timedelta(days=dias)
+    apagadas = 0
+    for doc in d.get("documents", []):
+        criado = fv(doc.get("fields", {}), "criado_em") or ""
+        try:
+            quando = datetime.fromisoformat(
+                criado.replace("Z", "+00:00"))
+        except Exception:
+            continue
+        if quando >= limite:
+            continue
+        doc_id = doc["name"].split("/")[-1]
+        if dry_run:
+            apagadas += 1
+            continue
+        try:
+            apagar_doc(key, "chegadas", doc_id)
+            apagadas += 1
+        except Exception as e:
+            log(f"    falhou ao apagar chegada antiga {doc_id} ({e})")
+    if apagadas:
+        log(f"  chegadas com mais de {dias} dias "
+            f"{'seriam apagadas' if dry_run else 'apagadas'}: {apagadas}")
 
 
 def ler_doc_generico(key, path):
@@ -980,6 +1113,7 @@ def main():
         "atualizacoes": {"docs_atualizados": 0, "por_campo": {}},
         "fila": {"marcas_processadas": [], "removidas_sem_resultado": [],
                  "descartadas": 0},
+        "chegadas": 0,
         "erros": [],
     }
     codigo_saida = 0
@@ -1017,6 +1151,9 @@ def main():
         # Marcas com itens mas sem doc-pai não aparecem no app: cria os
         # docs-pai que faltam antes de qualquer outra coisa.
         garantir_docs_marcas(key, docs, args.dry_run)
+
+        # Aba Chegou Mercadoria: apaga chegadas com mais de 5 dias.
+        limpar_chegadas_antigas(key, args.dry_run)
 
         # --- 1b. Somente fila: processa as marcas pendentes e sai ---
         if args.somente_fila:
@@ -1119,6 +1256,7 @@ def main():
         # --- 4. Monta as mudanças (só campos que mudam) ---
         mudancas = []
         por_campo = {}
+        chegadas_por_sku = {}
         for sku, info in docs.items():
             cur = info["fields"]
             upd = {}
@@ -1139,6 +1277,9 @@ def main():
                 setf("disponivel", bool(s["disponivel"]), "booleanValue")
             st = estoque.get(sku)
             if st:
+                chegadas_sku = detectar_chegadas(sku, info, st, s)
+                if chegadas_sku:
+                    chegadas_por_sku[sku] = chegadas_sku
                 setf("estoque175", int(st["estoque175"]), "integerValue")
                 setf("estoque183", int(st["estoque183"]), "integerValue")
                 setf("preco175", float(st["preco175"]), "doubleValue")
@@ -1171,7 +1312,13 @@ def main():
         resumo["atualizacoes"]["por_campo"] = por_campo
         log(f"docs com mudança: {len(mudancas)}/{len(docs)} — {por_campo}")
 
+        total_chegadas = sum(len(v) for v in chegadas_por_sku.values())
+        log(f"chegadas detectadas: {total_chegadas}")
         if args.dry_run:
+            registrar_chegadas(
+                key,
+                [c for v in chegadas_por_sku.values() for c in v],
+                dry_run=True)
             log("DRY RUN — nada foi gravado.")
             for c in mudancas[:15]:
                 log(f"  {c['categoria']} | {c['sku']} -> {list(c['masks'])}")
@@ -1182,12 +1329,14 @@ def main():
 
         # --- 5. PATCH ---
         ok = 0
+        skus_ok = set()
         falhas_patch = []
         for i, c in enumerate(mudancas, 1):
             try:
                 patch_doc(key, c["categoria"], c["id"], c["updates"],
                           c["masks"])
                 ok += 1
+                skus_ok.add(c["sku"])
             except Exception as e:
                 falhas_patch.append({"sku": c["sku"], "erro": str(e)})
                 log(f"  PATCH FAIL {c['categoria']} / {c['sku']}: {e}")
@@ -1195,6 +1344,13 @@ def main():
                 log(f"  PATCH {i}/{len(mudancas)} ok={ok}")
         resumo["atualizacoes"]["docs_atualizados"] = ok
         resumo["erros"] = falhas_patch
+        # Chegou Mercadoria: grava as chegadas dos produtos cuja
+        # atualização deu certo nesta rodada.
+        resumo["chegadas"] = registrar_chegadas(
+            key,
+            [c for sku, v in chegadas_por_sku.items()
+             if sku in skus_ok for c in v],
+            dry_run=False)
         log(f"PATCH: ok={ok} falhas={len(falhas_patch)}")
         if falhas_patch:
             codigo_saida = 1
