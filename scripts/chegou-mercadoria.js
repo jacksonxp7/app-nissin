@@ -6,10 +6,11 @@ import { getLojasConfiancaConfig, lojasVisiveis, LOJAS_CONFIANCA, nomeLoja } fro
  * Aba "Chegou Mercadoria": chegadas registradas pelo robô de
  * atualização quando a quantidade de um produto aumenta numa loja
  * (coleção 'chegadas' no Firestore). Mostra só as lojas marcadas em
- * Configurações e só os últimos 5 dias, separado por marca, no
- * mesmo visual do Estoque Confiança. Embaixo de cada produto: a
- * quantidade que chegou, a data e a loja, com a comparação
- * (tinha X, ficou Y).
+ * Configurações e só os últimos 5 dias, separado por marca.
+ * Visual próprio e compacto (linhas, não a grade do estoque):
+ * foto pequena à esquerda; à direita nome, preço/PLU e, embaixo,
+ * a quantidade que chegou, a data, a loja e a comparação.
+ * O estilo fica em scss/style.css (#chegou_mercadoria).
  */
 
 const DIAS_VISIVEIS = 5;
@@ -20,7 +21,7 @@ export async function rodarChegouMercadoria() {
 
   if (!container) return;
 
-  container.innerHTML = '<p style="padding:20px; color:#aaa; text-align:center;">Carregando chegadas...</p>';
+  container.innerHTML = '<p class="chegou_aviso">Carregando chegadas...</p>';
 
   try {
 
@@ -44,7 +45,7 @@ export async function rodarChegouMercadoria() {
     });
 
     if (!chegadas.length) {
-      container.innerHTML = '<p class="vazio">Nenhuma mercadoria chegou nos últimos 5 dias.</p>';
+      container.innerHTML = '<p class="chegou_aviso">Nenhuma mercadoria chegou nos últimos 5 dias.</p>';
       return;
     }
 
@@ -60,25 +61,33 @@ export async function rodarChegouMercadoria() {
 
     container.innerHTML = '';
 
+    let primeiraMarca = true;
+
     for (const [marca, itens] of porMarca) {
 
       const idCategoria = 'chegou-' + marca.toLowerCase().replace(/\s+/g, '_');
 
       const titulo = document.createElement('div');
-      titulo.className = 'class_categoria';
-      titulo.textContent = marca.toUpperCase();
+      titulo.className = 'chegou_marca';
       titulo.dataset.target = idCategoria;
+      titulo.innerHTML = `
+        <span class="chegou_marca_nome">${marca.toUpperCase()}</span>
+        <span class="chegou_marca_qtd">${itens.length} ${itens.length === 1 ? 'chegada' : 'chegadas'}</span>
+        <span class="chegou_seta">${primeiraMarca ? '▾' : '▸'}</span>
+      `;
 
       const listaDiv = document.createElement('div');
-      listaDiv.className = 'class_produto diminuir';
+      // A marca com a chegada mais nova já abre; as outras, fechadas.
+      listaDiv.className = 'chegou_lista ' + (primeiraMarca ? 'chegou_aberta' : 'chegou_fechada');
       listaDiv.id = idCategoria;
+      primeiraMarca = false;
 
       container.append(titulo, listaDiv);
 
       for (const item of itens) {
 
-        const divProd = document.createElement('div');
-        divProd.className = 'produto';
+        const linha = document.createElement('div');
+        linha.className = 'chegou_item';
 
         let preco = item.preco;
         if (typeof preco === 'string') preco = preco.replace(',', '.');
@@ -89,53 +98,49 @@ export async function rodarChegouMercadoria() {
         const data = new Date(item.quando).toLocaleDateString('pt-BR');
         const fmt = n => (typeof n === 'number' ? n.toLocaleString('pt-BR') : '—');
 
-        divProd.innerHTML = `
-          <p class="texto_descritivo">${item.nome ?? 'Sem nome'}</p>
-          <div class="container_img_estoque">
-             <img src="${item.imagem ?? ''}" alt="${item.nome ?? ''}" loading="lazy">
+        linha.innerHTML = `
+          <img class="chegou_foto" src="${item.imagem ?? ''}" alt="" loading="lazy">
+          <div class="chegou_info">
+            <p class="chegou_nome">${item.nome ?? 'Sem nome'}</p>
+            <p class="chegou_detalhe">${!isNaN(preco)
+              ? preco.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+              : '—'} • PLU ${item.sku ?? '—'}</p>
+            <p class="chegou_qtd">📦 Chegou ${fmt(item.chegou)} un. • ${data} • ${nomeDaLoja}</p>
+            <p class="chegou_comparacao">tinha ${fmt(item.quantidade_anterior)} → ficou ${fmt(item.quantidade_nova)}</p>
           </div>
-          <p class="preco_estoque">${!isNaN(preco)
-            ? preco.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-            : '—'
-          }</p>
-          <p class="plu_estoque">PLU ${item.sku ?? '—'}</p>
-          <p class="plu_estoque" style="font-weight:bold; color:#166534;">📦 Chegou ${fmt(item.chegou)} un. • ${data} • ${nomeDaLoja}</p>
-          <p class="plu_estoque">tinha ${fmt(item.quantidade_anterior)} → ficou ${fmt(item.quantidade_nova)}</p>
         `;
 
-        listaDiv.appendChild(divProd);
+        listaDiv.appendChild(linha);
 
       }
 
     }
 
-    ativarEfeitoAccordionChegou(container);
+    ativarAccordionChegou(container);
 
   } catch (err) {
     console.error('❌ Erro ao carregar chegadas:', err);
-    container.innerHTML = '<p class="erro">Erro ao carregar dados.</p>';
+    container.innerHTML = '<p class="chegou_aviso">Erro ao carregar dados.</p>';
   }
 
 }
 
 
-function ativarEfeitoAccordionChegou(container) {
+function ativarAccordionChegou(container) {
 
-  container.querySelectorAll('.class_categoria').forEach(botao => {
+  container.querySelectorAll('.chegou_marca').forEach(titulo => {
 
-    botao.onclick = () => {
+    titulo.onclick = () => {
 
-      const alvo = document.getElementById(botao.dataset.target);
+      const alvo = document.getElementById(titulo.dataset.target);
 
       if (!alvo) return;
 
-      const aberto = alvo.classList.contains('crescer');
+      const aberta = alvo.classList.toggle('chegou_aberta');
+      alvo.classList.toggle('chegou_fechada', !aberta);
 
-      alvo.classList.toggle('crescer', !aberto);
-
-      alvo.classList.toggle('diminuir', aberto);
-
-      botao.classList.toggle('pulsar', !aberto);
+      const seta = titulo.querySelector('.chegou_seta');
+      if (seta) seta.textContent = aberta ? '▾' : '▸';
 
     };
 
