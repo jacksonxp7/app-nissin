@@ -1,8 +1,8 @@
-import { header } from './header.js';
+import { header } from './header.js?v=1';
 import { verificar_login, pushvalidade } from './login.js?v=1';
 import { abastecer_screen } from './abastecimento.js?v=1';
 import { rodarEstoqueCompleto } from './estoque.js';
-import { rodarEstoqueConfianca } from './estoque-confianca.js?v=2';
+import { rodarEstoqueConfianca } from './estoque-confianca.js?v=3';
 import { validadesfunc, reagendarTodasValidades } from './validade.js?v=3';
 import { rodarDashboard } from './dashboard.js';
 import { giro_vendas_screen } from './giro.js';
