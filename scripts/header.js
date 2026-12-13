@@ -1,5 +1,6 @@
 import { el, toque } from './utils.js';
 import { rodarDashboard } from './dashboard.js';
+import { rodarChegouMercadoria } from './chegou-mercadoria.js?v=1';
 
 export function header() {
     const telas = {
@@ -7,6 +8,7 @@ export function header() {
         validades: el('validades'),
         itens: el('itens'),
         itens_confianca: el('itens_confianca'),
+        chegou_mercadoria: el('chegou_mercadoria'),
         dashboard: el('dashboard'),
         layout: el('layout'),
         login: el('login'),
@@ -20,6 +22,7 @@ export function header() {
         btn_valida: 'validades',
         btn_estoque: 'itens',
         btn_estoque_confianca: 'itens_confianca',
+        btn_chegou_mercadoria: 'chegou_mercadoria',
         btn_dashboard: 'dashboard',
         btn_layout: 'layout',
         btn_login: 'login',
@@ -30,6 +33,7 @@ export function header() {
 
     const mostrarTela = nome => {
         if (nome === 'dashboard') rodarDashboard();
+        if (nome === 'chegou_mercadoria') rodarChegouMercadoria();
         Object.keys(telas).forEach(k => {
             if (telas[k]) { telas[k].classList.replace('show', 'hide'); }
         });
