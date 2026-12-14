@@ -11,6 +11,13 @@ on:
 permissions:
   contents: read
 
+# Uma rodada por vez: se o agendador do GitHub atrasar e disparar
+# durante outra rodada, a segunda espera na fila em vez de rodar
+# junto (rodadas juntas registrariam a mesma chegada em dobro).
+concurrency:
+  group: atualizar-estoque-confianca
+  cancel-in-progress: false
+
 jobs:
   atualizar:
     runs-on: ubuntu-latest
