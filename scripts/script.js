@@ -8,7 +8,7 @@ import { rodarDashboard } from './dashboard.js';
 import { giro_vendas_screen } from './giro.js';
 import { configs_screen } from './configs.js?v=6';
 import { layout } from './layout.js';
-import { chat_screen } from './chat.js';
+import { chat_screen } from './chat.js?v=1';
 import { aplicarTemaSalvo } from './tema.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
