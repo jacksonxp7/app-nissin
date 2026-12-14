@@ -1361,7 +1361,7 @@ body[data-tamanho="grande"] #itens_confianca .class_produto .produto p.plu_estoq
 }
 
 /* ============================================================
-   CHEGOU MERCADORIA (linhas compactas, separado por marca)
+   CHEGOU MERCADORIA (linhas compactas, loja > marca)
    ============================================================ */
 #chegou_mercadoria {
   background: var(--secondary);
@@ -1464,6 +1464,25 @@ body[data-tamanho="grande"] #itens_confianca .class_produto .produto p.plu_estoq
   font-size: 12px;
   color: #64748b;
   margin: 1px 0 0;
+}
+#chegou_mercadoria .chegou_loja {
+  background: var(--primary);
+}
+#chegou_mercadoria .chegou_loja .chegou_marca_nome,
+#chegou_mercadoria .chegou_loja .chegou_seta {
+  color: #fff;
+}
+#chegou_mercadoria .chegou_lista .chegou_marca {
+  width: 100%;
+  margin: 0;
+  padding: 10px 14px;
+}
+#chegou_mercadoria .chegou_lista .chegou_marca_nome {
+  font-size: 16px;
+}
+#chegou_mercadoria .chegou_lista .chegou_lista {
+  width: 100%;
+  margin: 0;
 }
 body[data-tamanho="grande"] #chegou_mercadoria .chegou_nome { font-size: 16px; }
 body[data-tamanho="grande"] #chegou_mercadoria .chegou_qtd { font-size: 16px; }
