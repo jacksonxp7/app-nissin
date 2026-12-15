@@ -6,13 +6,18 @@ name: Processar Marcas Pendentes
 # no site da Confiança, cria os produtos novos em confianca/{marca}/itens
 # com o estoque do CPEweb (todas as lojas) e, se não achar nada, remove a
 # marca da config do usuário. Sem nada na fila, termina em segundos.
+# Se houver um pedido 'atualizar tudo' (botão do app), o robô roda a
+# atualização completa em vez de só a fila — por isso o timeout maior.
 on:
   schedule:
     - cron: "*/30 * * * *" # de 30 em 30 minutos
   workflow_dispatch: # permite rodar manualmente na aba Actions
 
+# Mesmo grupo da atualização diária: uma rodada por vez, para o
+# 'atualizar tudo' do app nunca rodar junto com a diária (rodadas
+# juntas registrariam a mesma chegada em dobro).
 concurrency:
-  group: processar-marcas-pendentes
+  group: atualizar-estoque-confianca
   cancel-in-progress: false
 
 permissions:
@@ -21,7 +26,7 @@ permissions:
 jobs:
   processar-fila:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 120
     steps:
       - name: Baixar o código
         uses: actions/checkout@v4
