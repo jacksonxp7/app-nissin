@@ -1542,3 +1542,45 @@ body[data-tamanho="grande"] #chegou_mercadoria .chegou_comparacao { font-size: 1
 #chat #chat_input_area #chat_input_texto { background: #fff; outline: none; font-size: 15px; }
 #chat #chat_input_area #btn_enviar_chat { background: #25d366; font-size: 17px; flex-shrink: 0; }
 #chat #chat_input_area #btn_chat_menu { background: #8696a0; font-size: 20px; flex-shrink: 0; }
+
+/* ============================================================
+   BOTÕES DE RASPAGEM (card Marcas — Estoque Confiança)
+   ============================================================ */
+#botoes_raspagem {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+#botoes_raspagem .btn_raspagem {
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: 14px;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+  border: 2px solid var(--primary);
+  background: #fff;
+  color: var(--primary);
+  box-shadow: var(--box-shadow);
+  transition: transform 0.1s ease, opacity 0.2s ease;
+}
+#botoes_raspagem .btn_raspagem:active {
+  transform: scale(0.98);
+}
+#botoes_raspagem .btn_raspagem_principal {
+  background: linear-gradient(135deg, var(--secondary), var(--accent));
+  border-color: transparent;
+  color: #fff;
+}
+#botoes_raspagem .btn_raspagem:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+#botoes_raspagem .status_raspagem {
+  margin: 0;
+  font-size: 12px;
+  color: #888;
+  text-align: center;
+  min-height: 15px;
+}
