@@ -577,6 +577,56 @@ def patch_doc_generico(key, path, updates, masks):
     with urllib.request.urlopen(req, timeout=30) as r:
         r.read()
 
+def listar_gatilhos_tudo(key):
+    """Pedidos de 'atualizar tudo' feitos pelo botão do app
+    (coleção gatilhos_raspagem, tipo='tudo') ainda não atendidos.
+    A Cloud Function dispara o workflow da fila para qualquer
+    gatilho; é aqui que o pedido vira atualização completa.
+    Pedido com mais de 6 horas é ignorado (a atualização diária
+    já cobre)."""
+    url = f"{FIRESTORE_BASE}/gatilhos_raspagem?pageSize=50&key={key}"
+    try:
+        with urllib.request.urlopen(url, timeout=30) as r:
+            d = json.load(r)
+    except Exception as e:
+        log(f"  não deu para listar gatilhos ({e}) — seguindo")
+        return []
+    limite = datetime.now(timezone.utc) - timedelta(hours=6)
+    pedidos = []
+    for doc in d.get("documents", []):
+        fields = doc.get("fields", {})
+        if fv(fields, "tipo") != "tudo":
+            continue
+        if fv(fields, "status") not in ("pendente", "disparado"):
+            continue
+        criado = fv(fields, "criado_em") or ""
+        try:
+            quando = datetime.fromisoformat(criado.replace("Z", "+00:00"))
+        except Exception:
+            continue
+        if quando < limite:
+            continue
+        pedidos.append(doc["name"].split("/")[-1])
+    return pedidos
+
+
+def concluir_gatilhos_tudo(key, ids, dry_run):
+    """Marca os pedidos de 'atualizar tudo' como concluídos depois
+    da atualização completa, para a próxima rodada da fila não
+    repetir tudo de novo."""
+    for gid in ids:
+        if dry_run:
+            continue
+        try:
+            patch_doc_generico(
+                key, f"gatilhos_raspagem/{gid}",
+                {"status": {"stringValue": "concluido"},
+                 "concluido_em": {
+                     "stringValue": datetime.now(timezone.utc).isoformat()}},
+                ["status", "concluido_em"])
+        except Exception as e:
+            log(f"    falhou ao concluir gatilho {gid} ({e})")
+
 
 def remover_marca_usuario(key, usuario, marca):
     """Tira a marca do doc configs/marcas_confianca do usuário e a põe
@@ -1155,8 +1205,16 @@ def main():
         # Aba Chegou Mercadoria: apaga chegadas com mais de 5 dias.
         limpar_chegadas_antigas(key, args.dry_run)
 
+        # Pedido de 'atualizar tudo' pelo botão do app: mesmo no
+        # modo somente-fila, roda a atualização completa (que já
+        # processa a fila de marcas no caminho).
+        gatilhos_tudo = listar_gatilhos_tudo(key)
+        if gatilhos_tudo:
+            log(f"pedido de 'atualizar tudo' pelo app "
+                f"({len(gatilhos_tudo)} gatilho(s)) — atualização completa")
+
         # --- 1b. Somente fila: processa as marcas pendentes e sai ---
-        if args.somente_fila:
+        if args.somente_fila and not gatilhos_tudo:
             pendentes = [f for f in listar_fila_marcas(key)
                          if (f.get("status") or "pendente") == "pendente"]
             if not pendentes:
@@ -1372,6 +1430,8 @@ def main():
             log(f"verificação por amostra: {bons}/{len(amostra)} OK")
             if bons < len(amostra):
                 codigo_saida = 1
+
+        concluir_gatilhos_tudo(key, gatilhos_tudo, args.dry_run)
 
     except Exception as e:
         log(f"ERRO FATAL: {e}")
