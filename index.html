@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <title>IKEDA App</title>
-    <link rel="stylesheet" href="./scss/style.css?v=9">
+    <link rel="stylesheet" href="./scss/style.css?v=10">
     <link rel="icon" href="favicon.ico?v=1" type="image/x-icon">
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -208,7 +208,11 @@
                         <input id="nova_marca_confianca" class="inpute" type="text" placeholder="Nome da marca (ex: lacta)" style="flex:1;">
                         <button id="add_marca_confianca" class="buttonadd" type="button">＋ ADICIONAR</button>
                     </div>
-                    <p style="font-size:12px; color:#888; margin:8px 2px 0;"><a id="rodar_raspagem_agora" href="https://github.com/jacksonxp7/app-nissin/actions/workflows/processar-marcas-pendentes.yml" target="_blank" rel="noopener">Rodar raspagem agora</a></p>
+                    <div id="botoes_raspagem" style="display:none;">
+                        <button id="btn_atualizar_marcas" class="btn_raspagem btn_raspagem_principal" type="button">🔄 Atualizar marcas pendentes</button>
+                        <button id="btn_atualizar_tudo" class="btn_raspagem" type="button">🔄 Atualizar tudo</button>
+                        <p id="status_raspagem" class="status_raspagem"></p>
+                    </div>
                     </div>
                 </div>
                 <div class="config_card" data-card="lojas">
@@ -288,7 +292,7 @@
 
 
     </main>
-          <script type="module" src="./scripts/script.js?v=22"></script>
+          <script type="module" src="./scripts/script.js?v=23"></script>
 </body>
 
 </html>
