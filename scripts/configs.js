@@ -7,7 +7,7 @@ const CONFIG_PADRAO = { diasAviso: 7, horarios: ["07:00"] };
 
 /* Administradores que podem adicionar/excluir marca no Estoque
    Confiança. Para os outros logins, o campo de adicionar, o ✕ de
-   excluir e o link "Rodar raspagem agora" não aparecem — o resto
+   excluir e os botões de raspagem não aparecem — o resto
    do card fica (ordenar e mostrar/esconder marca na própria tela,
    que é config de cada usuário e não afeta os outros). */
 const ADMINS_MARCAS_CONFIANCA = ['avenidasp', 'avenidaap'];
@@ -511,10 +511,59 @@ export async function configs_screen() {
             inputNovaMarcaConf.parentElement.style.display =
                 adminMarcas ? 'flex' : 'none';
         }
-        const linkRaspagem = el('rodar_raspagem_agora');
-        if (linkRaspagem && linkRaspagem.parentElement) {
-            linkRaspagem.parentElement.style.display =
-                adminMarcas ? '' : 'none';
+        // Botões de raspagem (só administradores): "Atualizar
+        // marcas pendentes" raspa só a fila; "Atualizar tudo"
+        // roda a atualização completa (site + CPEweb de todos os
+        // produtos). Os dois gravam um pedido em
+        // 'gatilhos_raspagem' e a Cloud Function
+        // dispararRaspagemMarcas dispara o workflow da fila; o
+        // robô, ao ver um pedido tipo 'tudo', roda a atualização
+        // completa em vez de só a fila. A automática das 05:00
+        // continua valendo do mesmo jeito.
+        const botoesRaspagem = el('botoes_raspagem');
+        if (botoesRaspagem) {
+            botoesRaspagem.style.display = adminMarcas ? '' : 'none';
+        }
+        const btnAtualizarMarcas = el('btn_atualizar_marcas');
+        const btnAtualizarTudo = el('btn_atualizar_tudo');
+        const statusRaspagem = el('status_raspagem');
+        const pedirRaspagem = async (tipo) => {
+            if (!adminMarcas) return;
+            if (tipo === 'marcas' && !filaPendentes.size) {
+                if (statusRaspagem) statusRaspagem.textContent =
+                    'Nenhuma marca aguardando raspagem agora.';
+                return;
+            }
+            if (btnAtualizarMarcas) btnAtualizarMarcas.disabled = true;
+            if (btnAtualizarTudo) btnAtualizarTudo.disabled = true;
+            try {
+                const gatilhoRef = doc(collection(db, 'gatilhos_raspagem'));
+                await setDoc(gatilhoRef, {
+                    tipo,
+                    marcas: [...filaPendentes],
+                    usuario: userSessao.nome,
+                    criado_em: new Date().toISOString(),
+                    status: 'pendente'
+                });
+                if (statusRaspagem) statusRaspagem.textContent = tipo === 'tudo'
+                    ? 'Pedido enviado ✓ A atualização completa roda em segundo plano e leva cerca de 1 hora.'
+                    : 'Pedido enviado ✓ As marcas pendentes são raspadas em segundo plano (alguns minutos).';
+                if (typeof toque === 'function') toque('mario_coin_s');
+            } catch (e) {
+                if (statusRaspagem) statusRaspagem.textContent =
+                    'Não deu para enviar o pedido. Tenta de novo.';
+            } finally {
+                setTimeout(() => {
+                    if (btnAtualizarMarcas) btnAtualizarMarcas.disabled = false;
+                    if (btnAtualizarTudo) btnAtualizarTudo.disabled = false;
+                }, 4000);
+            }
+        };
+        if (btnAtualizarMarcas) {
+            btnAtualizarMarcas.onclick = () => pedirRaspagem('marcas');
+        }
+        if (btnAtualizarTudo) {
+            btnAtualizarTudo.onclick = () => pedirRaspagem('tudo');
         }
         if (inputNovaMarcaConf && btnAddMarcaConf) {
             btnAddMarcaConf.onclick = () => {
@@ -674,7 +723,7 @@ export async function configs_screen() {
 
                 const { rodarEstoqueCompleto } = await import('./estoque.js');
                 const { validadesfunc, reagendarTodasValidades } = await import('./validade.js?v=3');
-                const { rodarEstoqueConfianca } = await import('./estoque-confianca.js?v=1');
+                const { rodarEstoqueConfianca } = await import('./estoque-confianca.js?v=4');
                 await rodarEstoqueCompleto();
                 validadesfunc();
                 await rodarEstoqueConfianca();

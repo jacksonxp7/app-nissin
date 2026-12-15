@@ -1,12 +1,12 @@
-import { header } from './header.js?v=3';
+import { header } from './header.js?v=4';
 import { verificar_login, pushvalidade } from './login.js?v=1';
 import { abastecer_screen } from './abastecimento.js?v=1';
 import { rodarEstoqueCompleto } from './estoque.js';
-import { rodarEstoqueConfianca } from './estoque-confianca.js?v=3';
+import { rodarEstoqueConfianca } from './estoque-confianca.js?v=4';
 import { validadesfunc, reagendarTodasValidades } from './validade.js?v=3';
 import { rodarDashboard } from './dashboard.js';
 import { giro_vendas_screen } from './giro.js';
-import { configs_screen } from './configs.js?v=6';
+import { configs_screen } from './configs.js?v=7';
 import { layout } from './layout.js';
 import { chat_screen } from './chat.js?v=1';
 import { aplicarTemaSalvo } from './tema.js';
