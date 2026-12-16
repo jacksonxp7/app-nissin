@@ -676,12 +676,18 @@ export async function configs_screen() {
                 }
 
                 // Exclusão de verdade (só 'confianca', nunca 'produtos'):
-                // apaga os itens e o doc da marca, o pedido na fila, e
-                // tira a marca da config que será gravada abaixo. Se
-                // alguma exclusão falhar, aborta o salvar, recoloca a
-                // marca na lista e avisa — nada é gravado pela metade.
+                // apaga os itens e o doc da marca, o pedido na fila, as
+                // chegadas dela na aba Chegou Mercadoria, e tira a
+                // marca da config que será gravada abaixo. Se alguma
+                // exclusão falhar, aborta o salvar, recoloca a marca
+                // na lista e avisa — nada é gravado pela metade.
                 if (marcasParaExcluir.size) {
                     const falhasExcluir = [];
+                    // Chegadas de todas as marcas, para apagar as das
+                    // excluídas. Se a leitura falhar, a exclusão segue
+                    // sem essa limpeza (a aba também esconde chegada de
+                    // marca que não existe mais).
+                    const chegadasSnap = await getDocs(collection(db, 'chegadas')).catch(() => null);
                     for (const marca of [...marcasParaExcluir]) {
                         try {
                             const itensSnap = await getDocs(collection(db, 'confianca', marca, 'itens'));
@@ -690,6 +696,13 @@ export async function configs_screen() {
                             }
                             await deleteDoc(doc(db, 'confianca', marca));
                             await deleteDoc(doc(db, 'fila_marcas', marca)).catch(() => {});
+                            if (chegadasSnap) {
+                                for (const chegadaDoc of chegadasSnap.docs) {
+                                    if (chegadaDoc.data().marca === marca) {
+                                        await deleteDoc(chegadaDoc.ref);
+                                    }
+                                }
+                            }
                             delete marcasConfObj[marca];
                             const iEx = excluidasConf.indexOf(marca);
                             if (iEx !== -1) excluidasConf.splice(iEx, 1);
@@ -723,7 +736,7 @@ export async function configs_screen() {
 
                 const { rodarEstoqueCompleto } = await import('./estoque.js');
                 const { validadesfunc, reagendarTodasValidades } = await import('./validade.js?v=3');
-                const { rodarEstoqueConfianca } = await import('./estoque-confianca.js?v=4');
+                const { rodarEstoqueConfianca } = await import('./estoque-confianca.js?v=5');
                 await rodarEstoqueCompleto();
                 validadesfunc();
                 await rodarEstoqueConfianca();

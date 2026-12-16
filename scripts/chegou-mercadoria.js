@@ -1,5 +1,5 @@
 import { db } from './firebase.js';
-import { getMarcasConfig, getMarcasConfiancaConfig, getLojasConfiancaConfig, lojasVisiveis, LOJAS_CONFIANCA, nomeLoja } from './configs.js?v=7';
+import { getMarcasConfig, getMarcasConfiancaConfig, getLojasConfiancaConfig, lojasVisiveis, LOJAS_CONFIANCA, nomeLoja } from './configs.js?v=8';
 
 
 /**
@@ -48,6 +48,12 @@ export async function rodarChegouMercadoria() {
       return cfgMarcas[marca] ? cfgMarcas[marca].visivel !== false : true;
     };
 
+    // Marca excluída some da coleção 'confianca'; chegada dela que
+    // ainda estiver salva não aparece (a exclusão também apaga as
+    // chegadas, isto aqui é a trava para registro antigo).
+    const categoriasSnap = await getDocs(collection(db, 'confianca'));
+    const marcasExistentes = new Set(categoriasSnap.docs.map(d => d.id));
+
     const snap = await getDocs(collection(db, 'chegadas'));
 
     const limite = Date.now() - DIAS_VISIVEIS * 24 * 60 * 60 * 1000;
@@ -59,6 +65,10 @@ export async function rodarChegouMercadoria() {
       const quando = Date.parse(c.criado_em || '');
       if (Number.isNaN(quando) || quando < limite) return;
       if (!visiveis[String(c.loja)]) return;
+      if (!marcasExistentes.has(c.marca || 'sem marca')) {
+        escondidasPorMarca++;
+        return;
+      }
       if (!marcaVisivel(c.marca || 'sem marca')) {
         escondidasPorMarca++;
         return;
