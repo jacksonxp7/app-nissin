@@ -5,15 +5,39 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <title>IKEDA App</title>
-    <link rel="stylesheet" href="./scss/style.css?v=10">
+    <link rel="stylesheet" href="./scss/style.css?v=11">
     <link rel="icon" href="favicon.ico?v=1" type="image/x-icon">
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <style>
+        /* Splash: visível desde o primeiro paint, antes do CSS/JS externos */
+        #tela-splash { position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: linear-gradient(160deg, #1d4ed8, #3498db 60%, #38bdf8); color: #fff; font-family: 'Segoe UI', Roboto, sans-serif; transition: opacity .35s ease; }
+        #tela-splash img { width: 120px; height: 120px; object-fit: contain; border-radius: 24px; background: rgba(255,255,255,.15); padding: 10px; box-sizing: border-box; animation: splash-pulso 1.6s ease-in-out infinite; }
+        #tela-splash .splash-nome { font-size: 34px; font-weight: 800; letter-spacing: 3px; }
+        #tela-splash .splash-sub { font-size: 14px; opacity: .85; margin-top: -12px; }
+        #tela-splash .splash-spinner { width: 44px; height: 44px; border-radius: 50%; border: 4px solid rgba(255,255,255,.35); border-top-color: #fff; animation: splash-girar .8s linear infinite; }
+        #tela-splash.splash-saindo { opacity: 0; pointer-events: none; }
+        @keyframes splash-girar { to { transform: rotate(360deg); } }
+        @keyframes splash-pulso { 0%,100% { transform: scale(1); } 50% { transform: scale(1.05); } }
+    </style>
 </head>
 
 <body>
+    <div id="tela-splash" aria-label="Carregando">
+        <img src="./img/logo.png" alt="IKEDA">
+        <div class="splash-nome">IKEDA</div>
+        <div class="splash-sub">Carregando…</div>
+        <div class="splash-spinner"></div>
+    </div>
+    <script>
+        // Segurança: se o JS principal falhar, a splash some em 6s
+        setTimeout(function () {
+            var s = document.getElementById('tela-splash');
+            if (s) { s.classList.add('splash-saindo'); setTimeout(function(){ s.remove(); }, 400); }
+        }, 6000);
+    </script>
     <audio id="cursor_s" src="./songs/pes_5_cursor.mp3" preload="auto"></audio>
     <audio id="decide_s" src="./songs/pes_5_decide.mp3" preload="auto"></audio>
     <audio id="z_s" src="./songs/z_pickup.mp3" preload="auto"></audio>
@@ -292,7 +316,7 @@
 
 
     </main>
-          <script type="module" src="./scripts/script.js?v=24"></script>
+          <script type="module" src="./scripts/script.js?v=25"></script>
 </body>
 
 </html>
