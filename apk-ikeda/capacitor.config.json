@@ -1,1 +1,1 @@
-{"appId": "com.jackson.ikeda", "appName": "IKEDA", "webDir": "www", "server": {"allowNavigation": ["jacksonxp7.github.io", "*.github.io"]}}
+{"appId": "com.jackson.ikeda", "appName": "IKEDA", "webDir": "www", "server": {"url": "https://jacksonxp7.github.io/app-nissin/", "allowNavigation": ["jacksonxp7.github.io", "*.github.io"], "errorPath": "carregando.html", "cleartext": false}}
