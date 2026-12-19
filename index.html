@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <title>IKEDA App</title>
-    <link rel="stylesheet" href="./scss/style.css?v=11">
+    <link rel="stylesheet" href="./scss/style.css?v=12">
     <link rel="icon" href="favicon.ico?v=1" type="image/x-icon">
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -172,62 +172,66 @@
 
         <div id="configs" class="hide pagetabela">
             <div class="config_container">
-                <div class="config_card" data-card="notificacoes">
+                <div class="config_card config_card_visual" data-card="notificacoes">
                     <h3><button type="button" class="config_card_toggle" aria-expanded="true" title="Minimizar">▾</button> 🔔 Notificações</h3>
-                    <div class="config_card_corpo">
-                    <div class="bloco">
-                        <div class="p">prazo de aviso:</div>
-                        <input type="number" id="cfg_dias_aviso" class="inpute" min="0" placeholder="Dias de antecedência">
-                    </div>
+                    <div class="config_card_corpo config_opcoes">
+                        <div class="bloco config_linha">
+                            <label class="p config_rotulo" for="cfg_dias_aviso">Prazo de aviso (dias)</label>
+                            <input type="number" id="cfg_dias_aviso" class="inpute config_controle" min="0" inputmode="numeric" placeholder="Dias">
+                        </div>
 
-                    <div class="bloco">
-                        <div class="p">alarmes</div>
-                        <input type="text" id="cfg_horarios" class="inpute" placeholder="06:00, 13:00">
-                    </div>
-                    <div class="bloco">
-                        <div class="p">📦 Chegou Mercadoria — verificar chegadas às</div>
-                        <input type="time" id="cfg_chegadas_verificacao" class="inpute" value="05:00">
-                    </div>
-                    <div class="bloco">
-                        <div class="p">📦 Chegou Mercadoria — notificar às</div>
-                        <input type="time" id="cfg_chegadas_notificacao" class="inpute" value="07:30">
-                    </div>
-                    <div class="bloco">
-                        <button type="button" id="cfg_testar_notificacao" class="inpute" style="cursor:pointer;font-weight:bold;">🔔 Testar notificação (10s)</button>
-                        <div class="p" id="cfg_teste_notificacao_status" style="margin-top:8px;"></div>
-                    </div>
-                    </div>
-                </div>
-                <div class="config_card" data-card="aparencia">
-                    <h3><button type="button" class="config_card_toggle" aria-expanded="true" title="Minimizar">▾</button> 🎨 Aparência</h3>
-                    <div class="config_card_corpo">
-                    <div class="bloco">
-                        <div class="p">cor do site:</div>
-                        <div id="tema_cores" class="tema_cores">
-                            <button type="button" class="tema_cor_btn" data-cor="azul" title="Azul">Azul</button>
-                            <button type="button" class="tema_cor_btn" data-cor="preto" title="Preto">Preto</button>
-                            <button type="button" class="tema_cor_btn" data-cor="vermelho" title="Vermelho">Vermelho</button>
-                            <button type="button" class="tema_cor_btn" data-cor="verde" title="Verde">Verde</button>
-                            <button type="button" class="tema_cor_btn" data-cor="roxo" title="Roxo">Roxo</button>
+                        <div class="bloco config_linha">
+                            <label class="p config_rotulo" for="cfg_horarios">Alarme validades</label>
+                            <input type="text" id="cfg_horarios" class="inpute config_controle" inputmode="numeric" placeholder="06:00, 13:00">
+                        </div>
+
+                        <div class="bloco config_linha">
+                            <label class="p config_rotulo" for="cfg_chegadas_verificacao">📦 Verificar chegadas</label>
+                            <input type="time" id="cfg_chegadas_verificacao" class="inpute config_controle" value="05:00">
+                        </div>
+
+                        <div class="bloco config_linha">
+                            <label class="p config_rotulo" for="cfg_chegadas_notificacao">📦 Notificar às</label>
+                            <input type="time" id="cfg_chegadas_notificacao" class="inpute config_controle" value="07:30">
+                        </div>
+
+                        <div class="bloco config_teste_notificacao">
+                            <button type="button" id="cfg_testar_notificacao" class="inpute config_botao_teste">🔔 Testar notificação (10s)</button>
+                            <div class="p config_status_teste" id="cfg_teste_notificacao_status" aria-live="polite"></div>
                         </div>
                     </div>
+                </div>
 
-                    <div class="bloco">
-                        <div class="p">letra:</div>
-                        <select id="cfg_fonte" class="inpute">
-                            <option value="padrao">Padrão</option>
-                            <option value="arial">Arial</option>
-                            <option value="verdana">Verdana</option>
-                        </select>
-                    </div>
+                <div class="config_card config_card_visual" data-card="aparencia">
+                    <h3><button type="button" class="config_card_toggle" aria-expanded="true" title="Minimizar">▾</button> 🎨 Aparência</h3>
+                    <div class="config_card_corpo config_opcoes">
+                        <div class="bloco config_cores_bloco">
+                            <div class="p config_rotulo">Cor do site</div>
+                            <div id="tema_cores" class="tema_cores">
+                                <button type="button" class="tema_cor_btn" data-cor="azul" title="Azul" aria-label="Cor azul"><span class="tema_cor_nome">Azul</span></button>
+                                <button type="button" class="tema_cor_btn" data-cor="preto" title="Preto" aria-label="Cor preta"><span class="tema_cor_nome">Preto</span></button>
+                                <button type="button" class="tema_cor_btn" data-cor="vermelho" title="Vermelho" aria-label="Cor vermelha"><span class="tema_cor_nome">Vermelho</span></button>
+                                <button type="button" class="tema_cor_btn" data-cor="verde" title="Verde" aria-label="Cor verde"><span class="tema_cor_nome">Verde</span></button>
+                                <button type="button" class="tema_cor_btn" data-cor="roxo" title="Roxo" aria-label="Cor roxa"><span class="tema_cor_nome">Roxo</span></button>
+                            </div>
+                        </div>
 
-                    <div class="bloco">
-                        <div class="p">tamanho da letra:</div>
-                        <select id="cfg_tamanho_fonte" class="inpute">
-                            <option value="normal">Normal</option>
-                            <option value="grande">Grande</option>
-                        </select>
-                    </div>
+                        <div class="bloco config_linha">
+                            <label class="p config_rotulo" for="cfg_fonte">Letra</label>
+                            <select id="cfg_fonte" class="inpute config_controle">
+                                <option value="padrao">Padrão</option>
+                                <option value="arial">Arial</option>
+                                <option value="verdana">Verdana</option>
+                            </select>
+                        </div>
+
+                        <div class="bloco config_linha">
+                            <label class="p config_rotulo" for="cfg_tamanho_fonte">Tamanho da letra</label>
+                            <select id="cfg_tamanho_fonte" class="inpute config_controle">
+                                <option value="normal">Normal</option>
+                                <option value="grande">Grande</option>
+                            </select>
+                        </div>
                     </div>
                 </div>
                 <div class="config_card" data-card="marcas-tauste">
