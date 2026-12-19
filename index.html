@@ -184,6 +184,14 @@
                         <div class="p">alarmes</div>
                         <input type="text" id="cfg_horarios" class="inpute" placeholder="06:00, 13:00">
                     </div>
+                    <div class="bloco">
+                        <div class="p">📦 Chegou Mercadoria — verificar chegadas às</div>
+                        <input type="time" id="cfg_chegadas_verificacao" class="inpute" value="05:00">
+                    </div>
+                    <div class="bloco">
+                        <div class="p">📦 Chegou Mercadoria — notificar às</div>
+                        <input type="time" id="cfg_chegadas_notificacao" class="inpute" value="07:30">
+                    </div>
                     </div>
                 </div>
                 <div class="config_card" data-card="aparencia">
@@ -234,6 +242,8 @@
                     </div>
                     <div id="botoes_raspagem" style="display:none;">
                         <button id="btn_atualizar_marcas" class="btn_raspagem btn_raspagem_principal" type="button">🔄 Atualizar marcas pendentes</button>
+                        <button id="btn_atualizar_site" class="btn_raspagem" type="button">🌐 Atualizar só site Confiança</button>
+                        <button id="btn_atualizar_cpeweb" class="btn_raspagem" type="button">🏪 Atualizar só CPEweb</button>
                         <button id="btn_atualizar_tudo" class="btn_raspagem" type="button">🔄 Atualizar tudo</button>
                         <p id="status_raspagem" class="status_raspagem"></p>
                     </div>
@@ -316,7 +326,7 @@
 
 
     </main>
-          <script type="module" src="./scripts/script.js?v=29"></script>
+          <script type="module" src="./scripts/script.js?v=30"></script>
 </body>
 
 </html>
