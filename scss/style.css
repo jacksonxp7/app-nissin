@@ -1808,3 +1808,56 @@ body[data-tamanho="grande"] #configs .config_card_visual .config_rotulo {
     padding-left: 6px;
   }
 }
+
+/* Botão testar notificação: vence .inpute (width:40%/height:50px) */
+#configs .config_card .config_teste_notificacao {
+  display: block !important;
+  width: 100% !important;
+  padding-top: 16px;
+}
+#configs .config_card button#cfg_testar_notificacao.config_botao_teste.inpute {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
+  min-height: 58px !important;
+  margin: 0 !important;
+  padding: 14px 16px !important;
+  border: 0 !important;
+  border-radius: 15px !important;
+  background: linear-gradient(135deg, var(--secondary, #1256a8), var(--accent, #1e88e5)) !important;
+  color: #fff !important;
+  font-size: 17px !important;
+  font-weight: 800 !important;
+  line-height: 1.25 !important;
+  text-align: center !important;
+  white-space: normal !important;
+  overflow: visible !important;
+  cursor: pointer;
+  box-shadow: 0 7px 18px rgba(0, 0, 0, 0.28);
+}
+#configs .config_card button#cfg_testar_notificacao.config_botao_teste.inpute:active {
+  transform: scale(0.985);
+}
+#configs .config_card button#cfg_testar_notificacao.config_botao_teste.inpute:disabled {
+  opacity: 0.65;
+}
+#configs .config_card #cfg_teste_notificacao_status.config_status_teste {
+  display: block;
+  width: 100% !important;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 13px;
+  background: rgba(15, 23, 42, 0.42);
+  color: #e2e8f0;
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+#configs .config_card #cfg_teste_notificacao_status.config_status_teste:empty {
+  display: none;
+}
