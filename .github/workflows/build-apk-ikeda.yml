@@ -1,0 +1,74 @@
+name: Build APK IKEDA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apk-ikeda
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Instalar dependências
+        run: npm install
+
+      - name: Preparar arquivos web (tela de carregamento)
+        run: |
+          mkdir -p www
+          cp ../carregando.html www/index.html
+          cp ../img/logo.png www/logo.png || cp ../logo.png www/logo.png || true
+          ls -l www
+
+      - name: Adicionar plataforma Android
+        run: npx cap add android
+
+      - name: Sincronizar Capacitor
+        run: npx cap sync android
+
+      - name: Gerar ícones a partir do logo
+        run: |
+          python3 -m pip install --quiet pillow || python3 -m pip install --quiet --break-system-packages pillow
+          python3 - <<'PY'
+          from PIL import Image, ImageOps
+          import os
+          sizes = {'mipmap-mdpi': 48, 'mipmap-hdpi': 72, 'mipmap-xhdpi': 96, 'mipmap-xxhdpi': 144, 'mipmap-xxxhdpi': 192}
+          logo = Image.open('www/logo.png').convert('RGBA')
+          for folder, size in sizes.items():
+              icon = ImageOps.fit(logo, (size, size))
+              path = os.path.join('android/app/src/main/res', folder)
+              os.makedirs(path, exist_ok=True)
+              for name in ('ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png'):
+                  icon.save(os.path.join(path, name))
+          print('icones gerados')
+          PY
+
+      - name: Gerar APK
+        run: |
+          cd android
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../ikeda.apk
+
+      - name: Publicar Release v1.0
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-v1.0
+          name: IKEDA App APK v1.0
+          files: apk-ikeda/ikeda.apk
