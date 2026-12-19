@@ -20,6 +20,14 @@ Roda todo dia pelo workflow .github/workflows/atualizar-estoque-confianca.yml:
 
   --somente-fila  processa só a fila e sai (workflow de 30 em 30 min).
                   Sem nada na fila, termina sem nem abrir o navegador.
+                  Se houver gatilho do app (site/cpeweb/tudo), roda
+                  o modo pedido pelo botão em vez de só a fila.
+  --somente-site  só o site aberto da Confiança: nome, preço, foto,
+                  disponibilidade e itens novos das marcas já na aba.
+                  Sem CPEweb (não precisa das credenciais).
+  --somente-cpeweb só o CPEweb: estoque/PLU, preços por loja e
+                  detecção de chegou mercadoria. Sem site, sem
+                  trocar nome/preço/foto.
 
 Uso local (para testar antes de subir):
   CPEWEB_USER=... CPEWEB_PASS=... python3 webscraping/atualizar_confianca.py [--dry-run]
@@ -28,6 +36,7 @@ Uso local (para testar antes de subir):
 
   --somente-fila  processa só a fila de marcas e sai (sem a atualização
                   completa). Usado pelo workflow processar-marcas-pendentes.
+  --somente-site / --somente-cpeweb  modos dos botões do app.
 
 Nenhuma credencial vai para o código nem para os logs: a senha do CPEweb vem
 de variável de ambiente e a apiKey do Firebase é lida de scripts/firebase.js
@@ -577,25 +586,26 @@ def patch_doc_generico(key, path, updates, masks):
     with urllib.request.urlopen(req, timeout=30) as r:
         r.read()
 
-def listar_gatilhos_tudo(key):
-    """Pedidos de 'atualizar tudo' feitos pelo botão do app
-    (coleção gatilhos_raspagem, tipo='tudo') ainda não atendidos.
-    A Cloud Function dispara o workflow da fila para qualquer
-    gatilho; é aqui que o pedido vira atualização completa.
-    Pedido com mais de 6 horas é ignorado (a atualização diária
-    já cobre)."""
+def listar_gatilhos(key):
+    """Pedidos feitos pelos botões do app (coleção
+    gatilhos_raspagem, tipo='marcas'/'site'/'cpeweb'/'tudo') ainda
+    não atendidos, agrupados por tipo. A Cloud Function dispara o
+    workflow da fila para qualquer gatilho; é aqui que o pedido
+    vira o modo certo. Pedido com mais de 6 horas é ignorado (a
+    atualização diária já cobre)."""
     url = f"{FIRESTORE_BASE}/gatilhos_raspagem?pageSize=50&key={key}"
     try:
         with urllib.request.urlopen(url, timeout=30) as r:
             d = json.load(r)
     except Exception as e:
         log(f"  não deu para listar gatilhos ({e}) — seguindo")
-        return []
+        return {}
     limite = datetime.now(timezone.utc) - timedelta(hours=6)
-    pedidos = []
+    pedidos = {}
     for doc in d.get("documents", []):
         fields = doc.get("fields", {})
-        if fv(fields, "tipo") != "tudo":
+        tipo = fv(fields, "tipo")
+        if tipo not in ("site", "cpeweb", "tudo"):
             continue
         if fv(fields, "status") not in ("pendente", "disparado"):
             continue
@@ -606,14 +616,13 @@ def listar_gatilhos_tudo(key):
             continue
         if quando < limite:
             continue
-        pedidos.append(doc["name"].split("/")[-1])
+        pedidos.setdefault(tipo, []).append(doc["name"].split("/")[-1])
     return pedidos
 
 
-def concluir_gatilhos_tudo(key, ids, dry_run):
-    """Marca os pedidos de 'atualizar tudo' como concluídos depois
-    da atualização completa, para a próxima rodada da fila não
-    repetir tudo de novo."""
+def concluir_gatilhos(key, ids, dry_run):
+    """Marca os pedidos dos botões como concluídos depois da
+    rodada, para a próxima rodada da fila não repetir de novo."""
     for gid in ids:
         if dry_run:
             continue
@@ -1140,13 +1149,18 @@ def main():
         description="Atualiza a aba Estoque Confiança (site + CPEweb).")
     ap.add_argument("--dry-run", action="store_true",
                     help="só mostra o que mudaria, não grava no Firestore")
-    ap.add_argument("--somente-fila", action="store_true",
-                    help="processa só a fila de marcas e sai")
+    grupo = ap.add_mutually_exclusive_group()
+    grupo.add_argument("--somente-fila", action="store_true",
+                       help="processa só a fila de marcas e sai")
+    grupo.add_argument("--somente-site", action="store_true",
+                       help="só site Confiança (preços/itens novos/fotos)")
+    grupo.add_argument("--somente-cpeweb", action="store_true",
+                       help="só CPEweb (estoque/PLU/chegadas)")
     args = ap.parse_args()
 
     usuario = os.environ.get("CPEWEB_USER")
     senha = os.environ.get("CPEWEB_PASS")
-    if not usuario or not senha:
+    if not args.somente_site and (not usuario or not senha):
         print("ERRO: defina CPEWEB_USER e CPEWEB_PASS "
               "(Secrets do repositório).", file=sys.stderr)
         return 2
@@ -1155,9 +1169,10 @@ def main():
         "data": datetime.now(timezone.utc).isoformat(),
         "dry_run": args.dry_run,
         "firestore_docs": 0,
+        "modo": None,
         "site": {"buscas": len(BUSCAS), "produtos_encontrados": 0,
                  "skus_cobertos": 0, "nao_encontrados": [],
-                 "metodo": None},
+                 "produtos_novos": 0, "metodo": None},
         "cpeweb": {"consultados": 0, "ok": 0, "fora_de_linha": [],
                    "falhas": []},
         "atualizacoes": {"docs_atualizados": 0, "por_campo": {}},
@@ -1205,16 +1220,41 @@ def main():
         # Aba Chegou Mercadoria: apaga chegadas com mais de 5 dias.
         limpar_chegadas_antigas(key, args.dry_run)
 
-        # Pedido de 'atualizar tudo' pelo botão do app: mesmo no
-        # modo somente-fila, roda a atualização completa (que já
-        # processa a fila de marcas no caminho).
-        gatilhos_tudo = listar_gatilhos_tudo(key)
-        if gatilhos_tudo:
-            log(f"pedido de 'atualizar tudo' pelo app "
-                f"({len(gatilhos_tudo)} gatilho(s)) — atualização completa")
+        # Pedidos dos botões do app: mesmo no modo somente-fila,
+        # roda o modo pedido (site/cpeweb/tudo) em vez de só a
+        # fila. Site + CPEweb pedidos juntos = atualização completa.
+        gatilhos = listar_gatilhos(key)
+        if args.somente_site:
+            modo = "site"
+            gatilhos_atender = list(gatilhos.get("site", []))
+        elif args.somente_cpeweb:
+            modo = "cpeweb"
+            gatilhos_atender = list(gatilhos.get("cpeweb", []))
+        elif args.somente_fila and gatilhos:
+            tipos = set(gatilhos)
+            if "tudo" in tipos or {"site", "cpeweb"} <= tipos:
+                modo = "tudo"
+            elif "site" in tipos:
+                modo = "site"
+            else:
+                modo = "cpeweb"
+            gatilhos_atender = [gid for ids in gatilhos.values()
+                                 for gid in ids]
+        elif args.somente_fila:
+            modo = "fila"
+            gatilhos_atender = []
+        else:
+            modo = "tudo"
+            gatilhos_atender = [gid for ids in gatilhos.values()
+                                 for gid in ids]
+        resumo["modo"] = modo
+        if gatilhos:
+            log(f"pedido(s) pelo app {sorted(gatilhos)} — modo: {modo}")
+        else:
+            log(f"modo: {modo}")
 
         # --- 1b. Somente fila: processa as marcas pendentes e sai ---
-        if args.somente_fila and not gatilhos_tudo:
+        if modo == "fila":
             pendentes = [f for f in listar_fila_marcas(key)
                          if (f.get("status") or "pendente") == "pendente"]
             if not pendentes:
@@ -1240,7 +1280,10 @@ def main():
             navegador = pw.chromium.launch(headless=True,
                                            args=["--no-sandbox"])
             pagina = navegador.new_page()
+            site = {}
+            estoque = {}
             try:
+              if modo != "cpeweb":
                 log(f"Site da Confiança: raspando {len(termos_site)} buscas "
                     f"(requests)...")
                 site = raspar_site_requests(termos_site)
@@ -1266,47 +1309,49 @@ def main():
                     log("  não encontrados no site (ficam como estão): "
                         + ", ".join(resumo["site"]["nao_encontrados"][:20]))
 
-                log("CPEweb: login...")
-                cpe = CPEWeb(pagina, usuario, senha)
-                cpe.login()
-                # Marcas adicionadas no app aguardando raspagem.
-                processar_fila_marcas(key, cpe, pagina, docs,
-                                      resumo["fila"], args.dry_run)
-                estoque = {}
-                falhas_seguidas = 0
-                for idx, sku in enumerate(sorted(docs), 1):
-                    try:
-                        r = cpe.consultar(sku)
-                        estoque[sku] = r
-                        falhas_seguidas = 0
-                        if r.get("fora_de_linha"):
-                            resumo["cpeweb"]["fora_de_linha"].append(sku)
-                    except Exception as e:
-                        # ErroCPEWeb ou timeout do Playwright: registra a
-                        # falha deste PLU e segue — uma página lenta não
-                        # pode abortar a rodada inteira.
-                        resumo["cpeweb"]["falhas"].append(
-                            {"sku": sku, "erro": str(e)})
-                        log(f"    PLU {sku}: FALHOU ({e})")
-                        falhas_seguidas += 1
-                        if falhas_seguidas >= 3:
-                            raise RuntimeError(
-                                "CPEweb não retornou resultado em 3 PLUs "
-                                "seguidos — abortando cedo para não gastar "
-                                "a rodada inteira")
-                    resumo["cpeweb"]["consultados"] = idx
-                    if idx % 40 == 0:
-                        log(f"  CPEweb {idx}/{len(docs)} "
-                            f"falhas={len(resumo['cpeweb']['falhas'])}")
-                    time.sleep(SLEEP_CPEWEB)
-                resumo["cpeweb"]["ok"] = len(estoque)
-                log(f"CPEweb: {len(estoque)}/{len(docs)} OK; "
-                    f"fora de linha: {len(resumo['cpeweb']['fora_de_linha'])}; "
-                    f"falhas: {len(resumo['cpeweb']['falhas'])}")
+              if modo != "site":
+                  log("CPEweb: login...")
+                  cpe = CPEWeb(pagina, usuario, senha)
+                  cpe.login()
+                  # Marcas adicionadas no app aguardando raspagem
+                  # (precisa site + CPEweb: só na atualização completa).
+                  if modo == "tudo":
+                      processar_fila_marcas(key, cpe, pagina, docs,
+                                            resumo["fila"], args.dry_run)
+                  falhas_seguidas = 0
+                  for idx, sku in enumerate(sorted(docs), 1):
+                      try:
+                          r = cpe.consultar(sku)
+                          estoque[sku] = r
+                          falhas_seguidas = 0
+                          if r.get("fora_de_linha"):
+                              resumo["cpeweb"]["fora_de_linha"].append(sku)
+                      except Exception as e:
+                          # ErroCPEWeb ou timeout do Playwright: registra a
+                          # falha deste PLU e segue — uma página lenta não
+                          # pode abortar a rodada inteira.
+                          resumo["cpeweb"]["falhas"].append(
+                              {"sku": sku, "erro": str(e)})
+                          log(f"    PLU {sku}: FALHOU ({e})")
+                          falhas_seguidas += 1
+                          if falhas_seguidas >= 3:
+                              raise RuntimeError(
+                                  "CPEweb não retornou resultado em 3 PLUs "
+                                  "seguidos — abortando cedo para não gastar "
+                                  "a rodada inteira")
+                      resumo["cpeweb"]["consultados"] = idx
+                      if idx % 40 == 0:
+                          log(f"  CPEweb {idx}/{len(docs)} "
+                              f"falhas={len(resumo['cpeweb']['falhas'])}")
+                      time.sleep(SLEEP_CPEWEB)
+                  resumo["cpeweb"]["ok"] = len(estoque)
+                  log(f"CPEweb: {len(estoque)}/{len(docs)} OK; "
+                      f"fora de linha: {len(resumo['cpeweb']['fora_de_linha'])}; "
+                      f"falhas: {len(resumo['cpeweb']['falhas'])}")
             finally:
                 navegador.close()
 
-        if len(resumo["cpeweb"]["falhas"]) > len(docs) * LIMITE_FALHAS_CPEWEB:
+        if modo != "site" and len(resumo["cpeweb"]["falhas"]) > len(docs) * LIMITE_FALHAS_CPEWEB:
             raise RuntimeError(
                 f"consultas CPEweb falharam demais "
                 f"({len(resumo['cpeweb']['falhas'])}/{len(docs)})")
@@ -1370,6 +1415,22 @@ def main():
         resumo["atualizacoes"]["por_campo"] = por_campo
         log(f"docs com mudança: {len(mudancas)}/{len(docs)} — {por_campo}")
 
+        # Itens novos do site (só no modo somente-site): produto
+        # disponível, ainda fora da aba, encontrado na busca de uma
+        # marca que já existe na aba. Entra sem estoque — o CPEweb
+        # completa na próxima atualização completa/só CPEweb.
+        novos_site = []
+        if modo == "site":
+            categorias = {i["categoria"] for i in docs.values()}
+            for sku, item in sorted(site.items()):
+                marca = (item.get("busca") or "").strip().lower()
+                if sku in docs or marca not in categorias:
+                    continue
+                if not item.get("disponivel"):
+                    continue
+                novos_site.append((marca, sku, item))
+            log(f"itens novos no site: {len(novos_site)}")
+
         total_chegadas = sum(len(v) for v in chegadas_por_sku.values())
         log(f"chegadas detectadas: {total_chegadas}")
         if args.dry_run:
@@ -1382,6 +1443,10 @@ def main():
                 log(f"  {c['categoria']} | {c['sku']} -> {list(c['masks'])}")
             if len(mudancas) > 15:
                 log(f"  ... e mais {len(mudancas) - 15}")
+            for marca, sku, item in novos_site[:15]:
+                log(f"  DRY RUN criaria confianca/{marca}/itens/{sku}: "
+                    f"{item['nome']}")
+            resumo["site"]["produtos_novos"] = len(novos_site)
             resumo["atualizacoes"]["docs_atualizados"] = len(mudancas)
             return 0
 
@@ -1402,6 +1467,30 @@ def main():
                 log(f"  PATCH {i}/{len(mudancas)} ok={ok}")
         resumo["atualizacoes"]["docs_atualizados"] = ok
         resumo["erros"] = falhas_patch
+        # Cria os itens novos do site (modo somente-site).
+        criados_site = 0
+        for marca, sku, item in novos_site:
+            fields = {
+                "nome": {"stringValue": item["nome"]},
+                "preco": {"stringValue": fmt_preco(item["preco"])},
+                "marca": {"stringValue": marca},
+                "tipo": {"stringValue": marca},
+                "sku": {"stringValue": sku},
+                "disponivel": {"booleanValue": True},
+            }
+            if item.get("imagem"):
+                fields["imagem"] = {"stringValue": item["imagem"]}
+            try:
+                garantir_doc_marca(key, marca)
+                if criar_doc_confianca(key, marca, sku, fields):
+                    criados_site += 1
+                    log(f"  item novo: {marca} | {sku} | {item['nome']}")
+            except Exception as e:
+                falhas_patch.append({"sku": sku, "erro": str(e)})
+                log(f"  falhou ao criar item novo {marca}/{sku}: {e}")
+        resumo["site"]["produtos_novos"] = criados_site
+        if novos_site:
+            log(f"itens novos criados: {criados_site}/{len(novos_site)}")
         # Chegou Mercadoria: grava as chegadas dos produtos cuja
         # atualização deu certo nesta rodada.
         resumo["chegadas"] = registrar_chegadas(
@@ -1421,8 +1510,14 @@ def main():
                 try:
                     d = ler_doc(key, c["categoria"], c["id"])
                     f = d.get("fields", {})
-                    exp = c["updates"].get("estoque175", {}).get("integerValue")
-                    got = f.get("estoque175", {}).get("integerValue")
+                    if "estoque175" in c["updates"]:
+                        exp = c["updates"]["estoque175"].get("integerValue")
+                        got = f.get("estoque175", {}).get("integerValue")
+                    elif "preco" in c["updates"]:
+                        exp = c["updates"]["preco"].get("stringValue")
+                        got = f.get("preco", {}).get("stringValue")
+                    else:
+                        exp = got = None
                     if exp is None or str(exp) == str(got):
                         bons += 1
                 except Exception as e:
@@ -1431,7 +1526,7 @@ def main():
             if bons < len(amostra):
                 codigo_saida = 1
 
-        concluir_gatilhos_tudo(key, gatilhos_tudo, args.dry_run)
+        concluir_gatilhos(key, gatilhos_atender, args.dry_run)
 
     except Exception as e:
         log(f"ERRO FATAL: {e}")
@@ -1449,6 +1544,8 @@ def main():
             "site_cobertos": resumo["site"]["skus_cobertos"],
             "cpeweb_ok": resumo["cpeweb"]["ok"],
             "cpeweb_falhas": len(resumo["cpeweb"]["falhas"]),
+            "modo": resumo["modo"],
+            "produtos_novos_site": resumo["site"]["produtos_novos"],
             "docs_atualizados": resumo["atualizacoes"]["docs_atualizados"],
             "por_campo": resumo["atualizacoes"]["por_campo"],
             "fila_marcas": len(resumo["fila"]["marcas_processadas"]),
