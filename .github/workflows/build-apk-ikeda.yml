@@ -43,6 +43,30 @@ jobs:
       - name: Sincronizar Capacitor
         run: npx cap sync android
 
+      - name: Permissões de notificação (app fechado)
+        run: |
+          python3 - <<'PY'
+          import re
+          p='android/app/src/main/AndroidManifest.xml'
+          s=open(p).read()
+          for perm in ('android.permission.POST_NOTIFICATIONS','android.permission.RECEIVE_BOOT_COMPLETED','android.permission.SCHEDULE_EXACT_ALARM'):
+              if perm not in s:
+                  s=s.replace('</manifest>', f'    <uses-permission android:name="{perm}" />\n</manifest>')
+          open(p,'w').write(s)
+          print('permissoes ok')
+          PY
+          python3 - <<'PY'
+          from PIL import Image
+          import os
+          # ic_stat_name: ícone pequeno da notificação (referenciado em validade.js)
+          logo=Image.open('www/logo.png').convert('RGBA')
+          for folder,size in {'drawable-mdpi':24,'drawable-hdpi':36,'drawable-xhdpi':48,'drawable-xxhdpi':72,'drawable-xxxhdpi':96}.items():
+              path=os.path.join('android/app/src/main/res',folder)
+              os.makedirs(path,exist_ok=True)
+              logo.resize((size,size)).save(os.path.join(path,'ic_stat_name.png'))
+          print('ic_stat_name gerado')
+          PY
+
       - name: Gerar ícones a partir do logo
         run: |
           python3 -m pip install --quiet pillow || python3 -m pip install --quiet --break-system-packages pillow
