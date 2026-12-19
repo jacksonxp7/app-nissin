@@ -1,27 +1,28 @@
 import { db } from './firebase.js';
-import { getMarcasConfig, getMarcasConfiancaConfig, getLojasConfiancaConfig, lojasVisiveis, LOJAS_CONFIANCA, nomeLoja } from './configs.js?v=8';
+import { getMarcasConfig, getMarcasConfiancaConfig, getLojasConfiancaConfig, getChegadasConfig, lojasVisiveis, LOJAS_CONFIANCA, nomeLoja } from './configs.js?v=9';
 
 /**
  * Notificação "Chegou mercadoria" (só no app Capacitor).
  *
- * Ao abrir o app (logado), consulta a coleção 'chegadas' (gravada
- * pelo robô quando o estoque aumenta), filtra as últimas 24h, as
- * lojas visíveis e as marcas visíveis do usuário (mesma regra da
- * aba Chegou Mercadoria) e agenda uma notificação local para cada
- * chegada ainda não avisada, para a próxima 05:00 da manhã (pedido
- * do Jackson: só uma vez de manhã, às 5h — nada de verificar a
- * cada 15 min). Mais de 5 chegadas novas viram um resumo único.
+ * Horários configuráveis em Configurações > Notificações (doc
+ * próprio configs/chegadas): "Verificar chegadas às" (padrão
+ * 05:00) e "Notificar às" (padrão 07:30). Ao abrir o app logado,
+ * consulta a coleção 'chegadas', filtra lojas/marcas visíveis e
+ * agenda o aviso para o próximo horário de notificação, só com
+ * chegadas registradas até o horário de verificação daquele
+ * ciclo. Mais de 5 chegadas novas viram um resumo único.
  *
  * Limitação honesta: sem servidor de push, o app fechado não acorda
  * sozinho para descobrir chegadas novas — a verificação acontece na
- * abertura do app; o aviso agendado para as 05:00 dispara mesmo com
- * o app fechado.
+ * abertura do app; o aviso já agendado dispara no horário
+ * configurado mesmo com o app fechado.
  *
  * Fora do Capacitor (navegador) ou sem o plugin LocalNotifications,
  * tudo aqui é no-op e nada quebra.
  */
 
 const CHAVE_AVISADAS = 'ikeda_chegadas_avisadas';
+const CHAVE_AGENDADAS = 'ikeda_chegadas_agendadas';
 const MAX_IDS_GUARDADOS = 500;
 const JANELA_MS = 24 * 60 * 60 * 1000;
 const LIMITE_RESUMO = 5;
@@ -35,19 +36,27 @@ function ehNativo() {
   return !!(window.Capacitor?.isNativePlatform?.() && LocalNotifications);
 }
 
-function lerAvisadas() {
+function lerLista(chave) {
   try {
-    const lista = JSON.parse(localStorage.getItem(CHAVE_AVISADAS) || '[]');
+    const lista = JSON.parse(localStorage.getItem(chave) || '[]');
     return Array.isArray(lista) ? lista.filter(id => typeof id === 'string') : [];
   } catch (e) {
     return [];
   }
 }
 
-function salvarAvisadas(ids) {
+function salvarLista(chave, ids) {
   try {
-    localStorage.setItem(CHAVE_AVISADAS, JSON.stringify(ids.slice(-MAX_IDS_GUARDADOS)));
+    localStorage.setItem(chave, JSON.stringify(ids.slice(-MAX_IDS_GUARDADOS)));
   } catch (e) { /* localStorage cheio/indisponível: avisa de novo depois */ }
+}
+
+function lerAvisadas() {
+  return lerLista(CHAVE_AVISADAS);
+}
+
+function salvarAvisadas(ids) {
+  salvarLista(CHAVE_AVISADAS, ids);
 }
 
 /* ID numérico determinístico (hash FNV-1a) a partir do id do doc,
@@ -76,13 +85,29 @@ async function garantirPermissao() {
   }
 }
 
-/* Próxima 05:00 da manhã: se ainda não passou das 05:00 de hoje,
-   hoje 05:00; senão, amanhã 05:00. */
-function proximaCincoDaManha() {
-  const alvo = new Date();
-  alvo.setHours(5, 0, 0, 0);
-  if (alvo.getTime() <= Date.now()) alvo.setDate(alvo.getDate() + 1);
-  return alvo.getTime();
+function dataNoHorario(base, horario) {
+  const [hora, minuto] = String(horario).split(':').map(Number);
+  const data = new Date(base);
+  data.setHours(hora, minuto, 0, 0);
+  return data;
+}
+
+/* Próximo horário de notificação e o corte de verificação dele:
+   a verificação mais recente até esse horário. Ex.: verificar
+   05:00 + notificar 07:30 => corte às 05:00 do mesmo dia. */
+function proximoCiclo(cfg, agora = new Date()) {
+  const notificacao = dataNoHorario(agora, cfg.horarioNotificacao);
+  if (notificacao.getTime() <= agora.getTime()) {
+    notificacao.setDate(notificacao.getDate() + 1);
+  }
+  const verificacao = dataNoHorario(notificacao, cfg.horarioVerificacao);
+  if (verificacao.getTime() > notificacao.getTime()) {
+    verificacao.setDate(verificacao.getDate() - 1);
+  }
+  return {
+    horarioAviso: notificacao.getTime(),
+    corteVerificacao: verificacao.getTime()
+  };
 }
 
 function nomeDaLoja(numero) {
@@ -90,7 +115,7 @@ function nomeDaLoja(numero) {
   return loja ? nomeLoja(loja) : `Loja ${numero}`;
 }
 
-async function buscarChegadasNovas() {
+async function buscarChegadasNovas(corteVerificacao) {
   const { collection, getDocs } = await import("https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore.js");
 
   const cfgLojas = await getLojasConfiancaConfig();
@@ -108,7 +133,7 @@ async function buscarChegadasNovas() {
   const marcasExistentes = new Set(categoriasSnap.docs.map(d => d.id));
 
   const snap = await getDocs(collection(db, 'chegadas'));
-  const limite = Date.now() - JANELA_MS;
+  const limiteInferior = corteVerificacao - JANELA_MS;
   const avisadas = new Set(lerAvisadas());
 
   const novas = [];
@@ -116,7 +141,7 @@ async function buscarChegadasNovas() {
     if (avisadas.has(docChegada.id)) return;
     const c = docChegada.data();
     const quando = Date.parse(c.criado_em || '');
-    if (Number.isNaN(quando) || quando < limite) return;
+    if (Number.isNaN(quando) || quando < limiteInferior || quando > corteVerificacao) return;
     if (!visiveis[String(c.loja)]) return;
     const marca = c.marca || 'sem marca';
     if (!marcasExistentes.has(marca) || !marcaVisivel(marca)) return;
@@ -132,11 +157,11 @@ export async function verificarChegadas() {
   if (!localStorage.getItem('sessao_ikeda')) return;
   verificando = true;
   try {
-    const novas = await buscarChegadasNovas();
+    const cfg = await getChegadasConfig();
+    const { horarioAviso, corteVerificacao } = proximoCiclo(cfg);
+    const novas = await buscarChegadasNovas(corteVerificacao);
     if (!novas.length) return;
     if (!await garantirPermissao()) return;
-
-    const horarioAviso = proximaCincoDaManha();
     let notifications;
     if (novas.length > LIMITE_RESUMO) {
       const lojas = [...new Set(novas.map(c => nomeDaLoja(c.loja)))].join(', ');
@@ -145,6 +170,7 @@ export async function verificarChegadas() {
         body: `${novas.length} itens novos chegaram (${lojas}). Abra a aba Chegou Mercadoria.`,
         id: idNotificacao('chegadas-resumo-' + novas.map(c => c.id).join(',')),
         schedule: { at: new Date(horarioAviso) },
+        extra: { tipo: 'chegadas' },
         android: { importance: 'high', smallIcon: 'ic_stat_name', color: '#1256a8' }
       }];
     } else {
@@ -153,14 +179,18 @@ export async function verificarChegadas() {
         body: `${c.nome ?? 'Produto'} — ${nomeDaLoja(c.loja)}: chegou ${typeof c.chegou === 'number' ? c.chegou.toLocaleString('pt-BR') : '?'} un.`,
         id: idNotificacao('chegada-' + c.id),
         schedule: { at: new Date(horarioAviso + i * 1000) },
+        extra: { tipo: 'chegadas' },
         android: { importance: 'high', smallIcon: 'ic_stat_name', color: '#1256a8' }
       }));
     }
 
     await LocalNotifications.schedule({ notifications });
 
-    // Só marca como avisada depois de agendar com sucesso.
+    // Só marca como avisada depois de agendar com sucesso; guarda
+    // também quais estão agendadas para poder reagendar se os
+    // horários mudarem em Configurações.
     salvarAvisadas([...lerAvisadas(), ...novas.map(c => c.id)]);
+    salvarLista(CHAVE_AGENDADAS, [...lerLista(CHAVE_AGENDADAS), ...novas.map(c => c.id)]);
   } catch (e) {
     console.warn('Verificação de chegadas falhou:', e);
   } finally {
@@ -168,8 +198,40 @@ export async function verificarChegadas() {
   }
 }
 
+/* Chamado ao salvar Configurações: cancela o aviso pendente de
+   chegadas e agenda de novo já nos horários novos. */
+export async function reagendarNotificacoesChegadas() {
+  if (!ehNativo()) return;
+  try {
+    if (typeof LocalNotifications.getPending === 'function' &&
+        typeof LocalNotifications.cancel === 'function') {
+      const pendentes = await LocalNotifications.getPending();
+      const deChegadas = (pendentes?.notifications || []).filter(n =>
+        n.extra?.tipo === 'chegadas' || n.title === '📦 Chegou mercadoria');
+      if (deChegadas.length) {
+        await LocalNotifications.cancel({
+          notifications: deChegadas.map(n => ({ id: n.id }))
+        });
+        const agendadas = new Set(lerLista(CHAVE_AGENDADAS));
+        if (agendadas.size) {
+          salvarAvisadas(lerAvisadas().filter(id => !agendadas.has(id)));
+        } else {
+          // Aviso agendado pela versão antiga (sem registro local):
+          // libera as chegadas para reagendar no horário novo.
+          salvarAvisadas([]);
+        }
+        salvarLista(CHAVE_AGENDADAS, []);
+      }
+    }
+  } catch (e) {
+    console.warn('Reagendamento de chegadas falhou:', e);
+  }
+  await verificarChegadas();
+}
+
 export function iniciarNotificacoesChegadas() {
   if (!ehNativo()) return;
-  // Só na abertura do app: agenda os avisos para a próxima 05:00.
+  // Só na abertura do app: agenda para o próximo horário de
+  // notificação configurado (padrão 07:30).
   verificarChegadas();
 }

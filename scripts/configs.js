@@ -4,6 +4,10 @@ import { doc, setDoc, getDoc, collection, getDocs, deleteDoc } from "https://www
 import { lerTemaAtual, initTemaControls } from './tema.js';
 
 const CONFIG_PADRAO = { diasAviso: 7, horarios: ["07:00"] };
+export const CONFIG_CHEGADAS_PADRAO = {
+    horarioVerificacao: "05:00",
+    horarioNotificacao: "07:30"
+};
 
 /* Administradores que podem adicionar/excluir marca no Estoque
    Confiança. Para os outros logins, o campo de adicionar, o ✕ de
@@ -110,6 +114,30 @@ export async function getConfigs() {
         const snap = await getDoc(doc(db, "usuarios", userSessao.nome, "configs", "geral"));
         return snap.exists() ? normalizarConfig(snap.data()) : { ...CONFIG_PADRAO, horarios: [...CONFIG_PADRAO.horarios] };
     } catch (e) { return { ...CONFIG_PADRAO, horarios: [...CONFIG_PADRAO.horarios] }; }
+}
+
+/* Horários do aviso "Chegou Mercadoria" (doc próprio
+   "configs/chegadas", separado do "geral" para o SALVAR TUDO —
+   que grava o geral com setDoc sem merge — nunca apagá-los). */
+export function normalizarConfigChegadas(dados) {
+    const d = (dados && typeof dados === 'object') ? dados : {};
+    return {
+        horarioVerificacao: REGEX_HORARIO.test(String(d.horarioVerificacao || '').trim())
+            ? String(d.horarioVerificacao).trim()
+            : CONFIG_CHEGADAS_PADRAO.horarioVerificacao,
+        horarioNotificacao: REGEX_HORARIO.test(String(d.horarioNotificacao || '').trim())
+            ? String(d.horarioNotificacao).trim()
+            : CONFIG_CHEGADAS_PADRAO.horarioNotificacao
+    };
+}
+
+export async function getChegadasConfig() {
+    const userSessao = JSON.parse(localStorage.getItem('sessao_ikeda'));
+    if (!userSessao) return { ...CONFIG_CHEGADAS_PADRAO };
+    try {
+        const snap = await getDoc(doc(db, "usuarios", userSessao.nome, "configs", "chegadas"));
+        return snap.exists() ? normalizarConfigChegadas(snap.data()) : { ...CONFIG_CHEGADAS_PADRAO };
+    } catch (e) { return { ...CONFIG_CHEGADAS_PADRAO }; }
 }
 
 export async function getMarcasConfig() {
@@ -305,14 +333,15 @@ export async function configs_screen() {
     initColapsoConfig();
     aplicarEstadoColapso();
 
-    const [marcasFirebaseSnap, cfgMarcas, cfgGeral, cfgLojas, marcasConfFirebaseSnap, cfgMarcasConfianca, filaMarcasSnap] = await Promise.all([
+    const [marcasFirebaseSnap, cfgMarcas, cfgGeral, cfgLojas, marcasConfFirebaseSnap, cfgMarcasConfianca, filaMarcasSnap, cfgChegadas] = await Promise.all([
         getDocs(collection(db, 'produtos')),
         getMarcasConfig(),
         getConfigs(),
         getLojasConfiancaConfig(),
         getDocs(collection(db, 'confianca')),
         getMarcasConfiancaConfig(),
-        getDocs(collection(db, 'fila_marcas'))
+        getDocs(collection(db, 'fila_marcas')),
+        getChegadasConfig()
     ]);
 
     const marcasFirebase = marcasFirebaseSnap.docs.map(d => d.id);
@@ -336,6 +365,10 @@ export async function configs_screen() {
     const cHoras = el('cfg_horarios');
     if (cAviso) cAviso.value = Number.isFinite(cfgGeral.diasAviso) ? cfgGeral.diasAviso : 7;
     if (cHoras) cHoras.value = (cfgGeral.horarios || []).join(', ');
+    const cChegadasVerificacao = el('cfg_chegadas_verificacao');
+    const cChegadasNotificacao = el('cfg_chegadas_notificacao');
+    if (cChegadasVerificacao) cChegadasVerificacao.value = cfgChegadas.horarioVerificacao;
+    if (cChegadasNotificacao) cChegadasNotificacao.value = cfgChegadas.horarioNotificacao;
     // Preenche e liga os controles de tema (cor, letra, tamanho)
     initTemaControls(cfgGeral.tema);
 
@@ -511,21 +544,25 @@ export async function configs_screen() {
             inputNovaMarcaConf.parentElement.style.display =
                 adminMarcas ? 'flex' : 'none';
         }
-        // Botões de raspagem (só administradores): "Atualizar
-        // marcas pendentes" raspa só a fila; "Atualizar tudo"
-        // roda a atualização completa (site + CPEweb de todos os
-        // produtos). Os dois gravam um pedido em
+        // Botões de raspagem (só administradores): marcas
+        // pendentes (só fila), só site Confiança (preços, itens
+        // novos e fotos, sem CPEweb), só CPEweb (estoque/PLU e
+        // detecção de chegadas, sem site/foto) e atualizar tudo
+        // (site + CPEweb). Todos gravam um pedido em
         // 'gatilhos_raspagem' e a Cloud Function
         // dispararRaspagemMarcas dispara o workflow da fila; o
-        // robô, ao ver um pedido tipo 'tudo', roda a atualização
-        // completa em vez de só a fila. A automática das 05:00
-        // continua valendo do mesmo jeito.
+        // robô lê o tipo e roda o modo pedido. A automática das
+        // 05:00 continua valendo do mesmo jeito.
         const botoesRaspagem = el('botoes_raspagem');
         if (botoesRaspagem) {
             botoesRaspagem.style.display = adminMarcas ? '' : 'none';
         }
         const btnAtualizarMarcas = el('btn_atualizar_marcas');
+        const btnAtualizarSite = el('btn_atualizar_site');
+        const btnAtualizarCpeweb = el('btn_atualizar_cpeweb');
         const btnAtualizarTudo = el('btn_atualizar_tudo');
+        const botoesAtualizar = [btnAtualizarMarcas, btnAtualizarSite,
+            btnAtualizarCpeweb, btnAtualizarTudo].filter(Boolean);
         const statusRaspagem = el('status_raspagem');
         const pedirRaspagem = async (tipo) => {
             if (!adminMarcas) return;
@@ -534,8 +571,7 @@ export async function configs_screen() {
                     'Nenhuma marca aguardando raspagem agora.';
                 return;
             }
-            if (btnAtualizarMarcas) btnAtualizarMarcas.disabled = true;
-            if (btnAtualizarTudo) btnAtualizarTudo.disabled = true;
+            botoesAtualizar.forEach(b => { b.disabled = true; });
             try {
                 const gatilhoRef = doc(collection(db, 'gatilhos_raspagem'));
                 await setDoc(gatilhoRef, {
@@ -545,22 +581,32 @@ export async function configs_screen() {
                     criado_em: new Date().toISOString(),
                     status: 'pendente'
                 });
-                if (statusRaspagem) statusRaspagem.textContent = tipo === 'tudo'
-                    ? 'Pedido enviado ✓ A atualização completa roda em segundo plano e leva cerca de 1 hora.'
-                    : 'Pedido enviado ✓ As marcas pendentes são raspadas em segundo plano (alguns minutos).';
+                const mensagensRaspagem = {
+                    tudo: 'Pedido enviado ✓ A atualização completa roda em segundo plano e leva cerca de 1 hora.',
+                    site: 'Pedido enviado ✓ Só o site Confiança será atualizado (preços, itens novos e fotos), sem CPEweb.',
+                    cpeweb: 'Pedido enviado ✓ Só o CPEweb será atualizado (estoque, PLU e chegadas), sem trocar fotos.',
+                    marcas: 'Pedido enviado ✓ As marcas pendentes são raspadas em segundo plano (alguns minutos).'
+                };
+                if (statusRaspagem) statusRaspagem.textContent =
+                    mensagensRaspagem[tipo] || mensagensRaspagem.marcas;
                 if (typeof toque === 'function') toque('mario_coin_s');
             } catch (e) {
                 if (statusRaspagem) statusRaspagem.textContent =
                     'Não deu para enviar o pedido. Tenta de novo.';
             } finally {
                 setTimeout(() => {
-                    if (btnAtualizarMarcas) btnAtualizarMarcas.disabled = false;
-                    if (btnAtualizarTudo) btnAtualizarTudo.disabled = false;
+                    botoesAtualizar.forEach(b => { b.disabled = false; });
                 }, 4000);
             }
         };
         if (btnAtualizarMarcas) {
             btnAtualizarMarcas.onclick = () => pedirRaspagem('marcas');
+        }
+        if (btnAtualizarSite) {
+            btnAtualizarSite.onclick = () => pedirRaspagem('site');
+        }
+        if (btnAtualizarCpeweb) {
+            btnAtualizarCpeweb.onclick = () => pedirRaspagem('cpeweb');
         }
         if (btnAtualizarTudo) {
             btnAtualizarTudo.onclick = () => pedirRaspagem('tudo');
@@ -650,6 +696,16 @@ export async function configs_screen() {
                     alert('Horário(s) ignorado(s) por ser(em) inválido(s): ' + horariosInvalidos.join(', ') + '. Use o formato HH:MM, por exemplo "07:00".');
                 }
 
+                const horarioVerificacao = String(el('cfg_chegadas_verificacao')?.value || '').trim();
+                const horarioNotificacao = String(el('cfg_chegadas_notificacao')?.value || '').trim();
+                if (!REGEX_HORARIO.test(horarioVerificacao) || !REGEX_HORARIO.test(horarioNotificacao)) {
+                    alert('Horário de Chegou Mercadoria inválido: preencha "Verificar chegadas às" e "Notificar às". Nada foi salvo — corrija e clique em SALVAR TUDO de novo.');
+                    btn.innerText = "SALVAR TUDO";
+                    btn.disabled = false;
+                    return;
+                }
+                const chegadasObj = { horarioVerificacao, horarioNotificacao };
+
                 const geralObj = {
                     diasAviso,
                     horarios,
@@ -733,10 +789,11 @@ export async function configs_screen() {
                 await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "marcas"), marcasObj);
                 await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "marcas_confianca"), marcasConfObj);
                 await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "lojas"), lojasObj);
+                await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "chegadas"), chegadasObj);
 
                 const { rodarEstoqueCompleto } = await import('./estoque.js');
                 const { validadesfunc, reagendarTodasValidades } = await import('./validade.js?v=3');
-                const { rodarEstoqueConfianca } = await import('./estoque-confianca.js?v=5');
+                const { rodarEstoqueConfianca } = await import('./estoque-confianca.js?v=6');
                 await rodarEstoqueCompleto();
                 validadesfunc();
                 await rodarEstoqueConfianca();
@@ -744,6 +801,10 @@ export async function configs_screen() {
                 // Reagenda os avisos com a config nova (dias/horários)
                 // — sem isso, mudar a config não afetava os itens
                 // já cadastrados.
+                try {
+                    const { reagendarNotificacoesChegadas } = await import('./notificacoes-chegadas.js?v=3');
+                    await reagendarNotificacoesChegadas();
+                } catch (eChegadas) { /* navegador/sem plugin: horários já salvos */ }
                 const reag = await reagendarTodasValidades();
                 if (reag && reag.motivo === 'permissao') {
                     alert('Configurações salvas! ⚠️ As notificações de validade estão desligadas no celular: libere a permissão de notificações nas configurações do Android para ser avisado.');

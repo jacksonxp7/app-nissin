@@ -1,7 +1,7 @@
 
 import { el, toque } from './utils.js';
 import { db } from './firebase.js';
-import { getConfigs } from './configs.js?v=6';
+import { getConfigs } from './configs.js?v=9';
 import { diasAteVencimento } from './validade.js';
 import { doc, getDoc, setDoc, updateDoc, collection, getDocs } from "https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore.js";
 
@@ -117,7 +117,7 @@ async function login() {
             await verificar_login();
             const { validadesfunc, reagendarTodasValidades } = await import('./validade.js?v=3');
             const { giro_vendas_screen } = await import('./giro.js');
-            const { configs_screen } = await import('./configs.js?v=6');
+            const { configs_screen } = await import('./configs.js?v=9');
             const { layout } = await import('./layout.js');
             const { chat_screen } = await import('./chat.js');
             await validadesfunc();
