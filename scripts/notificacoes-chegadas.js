@@ -1,5 +1,5 @@
 import { db } from './firebase.js';
-import { getMarcasConfig, getMarcasConfiancaConfig, getLojasConfiancaConfig, getChegadasConfig, lojasVisiveis, LOJAS_CONFIANCA, nomeLoja } from './configs.js?v=10';
+import { getMarcasConfig, getMarcasConfiancaConfig, getLojasConfiancaConfig, getChegadasConfig, lojasVisiveis, LOJAS_CONFIANCA, nomeLoja } from './configs.js?v=11';
 
 /**
  * Notificação "Chegou mercadoria" (só no app Capacitor).
@@ -178,7 +178,8 @@ export async function verificarChegadas() {
         id: idNotificacao('chegadas-resumo-' + novas.map(c => c.id).join(',')),
         schedule: { at: new Date(horarioAviso) },
         extra: { tipo: 'chegadas' },
-        android: { importance: 'high', smallIcon: 'ic_stat_name', color: '#1256a8' }
+        smallIcon: 'ic_stat_name',
+        iconColor: '#1256a8'
       }];
     } else {
       notifications = novas.map((c, i) => ({
@@ -187,7 +188,8 @@ export async function verificarChegadas() {
         id: idNotificacao('chegada-' + c.id),
         schedule: { at: new Date(horarioAviso + i * 1000) },
         extra: { tipo: 'chegadas' },
-        android: { importance: 'high', smallIcon: 'ic_stat_name', color: '#1256a8' }
+        smallIcon: 'ic_stat_name',
+        iconColor: '#1256a8'
       }));
     }
 

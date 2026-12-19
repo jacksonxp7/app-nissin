@@ -1,6 +1,6 @@
 import { el, hojeISO, toque } from './utils.js';
 import { anexarSugestoes } from './sugestoes.js?v=1';
-import { getConfigs, getMarcasConfig, normalizarHorarios } from './configs.js?v=10'; // Importado getMarcasConfig
+import { getConfigs, getMarcasConfig, normalizarHorarios } from './configs.js?v=11'; // Importado getMarcasConfig
 import { db } from './firebase.js'; // Importado db
 import { 
     collection, 
@@ -866,7 +866,8 @@ async function agendarAvisosItem(item, config) {
                     body: `${item.nome}: Vence em ${diasRestantes} dias (${item.validade.split('-').reverse().join('/')})`,
                     id: idNotificacaoValidade(item.id, dataAlvoISO),
                     schedule: { at: dataAlvo },
-                    android: { importance: 'high', smallIcon: 'ic_stat_name', color: '#f39c12' }
+                    smallIcon: 'ic_stat_name',
+                    iconColor: '#f39c12'
                 });
             }
         }

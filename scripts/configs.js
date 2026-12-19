@@ -370,7 +370,8 @@ function initTesteNotificacao() {
                     body: 'Funcionou! As notificações do IKEDA estão ativas neste aparelho.',
                     id: 987654321,
                     schedule: { at: quando },
-                    android: { importance: 'high', smallIcon: 'ic_stat_name', color: '#1256a8' }
+                    smallIcon: 'ic_stat_name',
+                    iconColor: '#1256a8'
                 }]
             });
             mostrar('✅ Plugin presente, permissão granted.' + exato + ' Notificação de teste agendada para daqui a 10 segundos — pode fechar o app.');
@@ -854,7 +855,7 @@ export async function configs_screen() {
                 await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "chegadas"), chegadasObj);
 
                 const { rodarEstoqueCompleto } = await import('./estoque.js');
-                const { validadesfunc, reagendarTodasValidades } = await import('./validade.js?v=4');
+                const { validadesfunc, reagendarTodasValidades } = await import('./validade.js?v=5');
                 const { rodarEstoqueConfianca } = await import('./estoque-confianca.js?v=7');
                 await rodarEstoqueCompleto();
                 validadesfunc();
@@ -864,7 +865,7 @@ export async function configs_screen() {
                 // — sem isso, mudar a config não afetava os itens
                 // já cadastrados.
                 try {
-                    const { reagendarNotificacoesChegadas } = await import('./notificacoes-chegadas.js?v=4');
+                    const { reagendarNotificacoesChegadas } = await import('./notificacoes-chegadas.js?v=5');
                     await reagendarNotificacoesChegadas();
                 } catch (eChegadas) { /* navegador/sem plugin: horários já salvos */ }
                 const reag = await reagendarTodasValidades();
