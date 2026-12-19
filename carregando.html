@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>IKEDA</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    min-height:100vh; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:18px; padding:24px; text-align:center; color:#fff;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: linear-gradient(160deg, #0b2a5b 0%, #1256a8 60%, #1e88e5 130%);
+  }
+  img { width:128px; height:128px; object-fit:contain; animation:pulso 1.6s ease-in-out infinite; }
+  @keyframes pulso { 0%,100%{transform:scale(1)} 50%{transform:scale(1.05)} }
+  h1 { font-size:36px; font-weight:800; letter-spacing:2px; }
+  p { font-size:16px; opacity:.92; max-width:300px; line-height:1.45; }
+  .spinner { width:46px; height:46px; border-radius:50%; border:5px solid rgba(255,255,255,.3); border-top-color:#fff; animation:girar .8s linear infinite; }
+  @keyframes girar { to { transform:rotate(360deg); } }
+  #status { font-size:14px; opacity:.85; min-height:20px; }
+</style>
+</head>
+<body>
+  <img src="logo.png" alt="IKEDA" onerror="this.style.display='none'">
+  <h1>IKEDA</h1>
+  <div class="spinner"></div>
+  <p id="msg">Carregando…</p>
+  <p id="status"></p>
+<script>
+  var DESTINO = "https://jacksonxp7.github.io/app-nissin/";
+  var tentativas = 0;
+  function tentar() {
+    tentativas++;
+    fetch(DESTINO + "?ping=" + Date.now(), { method: "GET", cache: "no-store" })
+      .then(function (r) { if (r.ok) { window.location.replace(DESTINO); } else { aguardar(); } })
+      .catch(aguardar);
+  }
+  function aguardar() {
+    document.getElementById("msg").textContent = "Sem internet no momento…";
+    document.getElementById("status").textContent =
+      "Assim que a conexão voltar, o app abre sozinho. (tentativa " + tentativas + ")";
+    setTimeout(tentar, 3000);
+  }
+  window.addEventListener("online", tentar);
+  tentar();
+</script>
+</body>
+</html>
