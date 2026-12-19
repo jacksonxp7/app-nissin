@@ -1584,3 +1584,9 @@ body[data-tamanho="grande"] #chegou_mercadoria .chegou_comparacao { font-size: 1
   text-align: center;
   min-height: 15px;
 }
+
+/* Pull-to-refresh */
+#pull-refresh { position: fixed; top: 0; left: 50%; transform: translate(-50%, -120%); z-index: 9998; display: flex; align-items: center; gap: 10px; background: #fff; color: #1d4ed8; font-family: 'Segoe UI', Roboto, sans-serif; font-size: 14px; font-weight: 600; padding: 10px 18px; border-radius: 999px; box-shadow: 0 6px 20px rgba(0,0,0,.25); transition: transform .25s ease; pointer-events: none; }
+#pull-refresh .pull-spinner { width: 22px; height: 22px; border-radius: 50%; border: 3px solid #bfdbfe; border-top-color: #1d4ed8; }
+#pull-refresh .pull-spinner.girando { animation: splash-girar .7s linear infinite; }
+body { overscroll-behavior-y: contain; }
