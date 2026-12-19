@@ -56,8 +56,9 @@ jobs:
           open(p,'w').write(s)
           print('permissoes ok')
           PY
+          python3 -m pip install --quiet pillow || python3 -m pip install --quiet --break-system-packages pillow
           python3 - <<'PY'
-          import subprocess,sys; subprocess.call([sys.executable,'-m','pip','install','--quiet','pillow']) or subprocess.call([sys.executable,'-m','pip','install','--quiet','--break-system-packages','pillow']); from PIL import Image
+          from PIL import Image
           import os
           # ic_stat_name: ícone pequeno da notificação (referenciado em validade.js)
           logo=Image.open('www/logo.png').convert('RGBA')
