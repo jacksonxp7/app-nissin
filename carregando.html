@@ -30,10 +30,58 @@
 <script>
   var DESTINO = "https://jacksonxp7.github.io/app-nissin/";
   var tentativas = 0;
+  var entrou = false;
+
+  /* Permissão de notificações: pede já nesta página embutida no
+     APK, onde o plugin LocalNotifications existe com certeza.
+     (No site remoto, a ponte do Capacitor pode não estar pronta
+     quando os módulos carregam — era por isso que o app nunca
+     pedia a permissão.) Espera a resposta do usuário, mas com
+     teto de tempo: se falhar ou demorar, entra no app mesmo
+     assim, sem travar na tela de carregamento. */
+  function pedirPermissaoNotificacoes() {
+    return new Promise(function (resolve) {
+      var limite = setTimeout(resolve, 15000);
+      var esperaPlugin = 0;
+      function checar() {
+        var plugin = window.Capacitor && window.Capacitor.Plugins &&
+          window.Capacitor.Plugins.LocalNotifications;
+        if (!plugin) {
+          // A ponte pode injetar com um pequeno atraso.
+          if (++esperaPlugin <= 20) { setTimeout(checar, 250); return; }
+          clearTimeout(limite); resolve(); return;
+        }
+        function pedir() {
+          document.getElementById("status").textContent =
+            "Permita as notificações para receber os avisos de validade e de mercadoria.";
+          plugin.requestPermissions()
+            .then(function () { clearTimeout(limite); resolve(); })
+            .catch(function () { clearTimeout(limite); resolve(); });
+        }
+        if (typeof plugin.checkPermissions === "function") {
+          plugin.checkPermissions()
+            .then(function (atual) {
+              if (atual && (atual.display === "granted" || atual.display === "denied")) {
+                clearTimeout(limite); resolve();
+              } else { pedir(); }
+            })
+            .catch(pedir);
+        } else { pedir(); }
+      }
+      checar();
+    });
+  }
+  var permissaoPronta = pedirPermissaoNotificacoes();
+
+  function entrar() {
+    if (entrou) return;
+    entrou = true;
+    permissaoPronta.then(function () { window.location.replace(DESTINO); });
+  }
   function tentar() {
     tentativas++;
     fetch(DESTINO + "?ping=" + Date.now(), { method: "GET", cache: "no-store" })
-      .then(function (r) { if (r.ok) { window.location.replace(DESTINO); } else { aguardar(); } })
+      .then(function (r) { if (r.ok) { entrar(); } else { aguardar(); } })
       .catch(aguardar);
   }
   function aguardar() {
