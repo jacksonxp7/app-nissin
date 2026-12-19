@@ -10,8 +10,29 @@ import { configs_screen } from './configs.js?v=8';
 import { layout } from './layout.js';
 import { chat_screen } from './chat.js?v=1';
 import { aplicarTemaSalvo } from './tema.js';
+import { iniciarPullRefresh, registrarAtualizacao, esconderSplash } from './pull-refresh.js?v=1';
+
+// Pull-to-refresh: reexecuta a renderização da tela visível (in-page,
+// sem location.reload, que abriria o Chrome no wrapper do celular)
+registrarAtualizacao(async () => {
+    const visivel = document.querySelector('.pagetabela.show');
+    const id = visivel ? visivel.id : '';
+    const logado = localStorage.getItem('sessao_ikeda');
+    if (id === 'itens') rodarEstoqueCompleto();
+    else if (id === 'itens_confianca' || id === 'chegou_mercadoria') rodarEstoqueConfianca();
+    else if (id === 'dashboard') rodarDashboard();
+    else if (id === 'abastecimento') abastecer_screen();
+    else if (logado && id === 'validades') await validadesfunc();
+    else if (logado && id === 'giro_vendas') await giro_vendas_screen();
+    else if (logado && id === 'configs') await configs_screen();
+    else if (logado && id === 'layout') await layout();
+    else if (logado && id === 'chat') chat_screen();
+    else await verificar_login();
+});
 
 document.addEventListener('DOMContentLoaded', async () => {
+  try {
+    iniciarPullRefresh();
     // 1. Verifica o login e aguarda a resposta do Firebase
     await verificar_login();
 
@@ -37,4 +58,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         await reagendarTodasValidades(); // Reagenda os avisos com a config atual (dias/horários)
         chat_screen();
     }
+  } finally {
+    // Splash some só quando login/app já foi decidido e montado:
+    // quem está logado nunca vê a tela de login piscando
+    esconderSplash();
+  }
 });
