@@ -58,15 +58,29 @@ jobs:
           print('permissoes ok')
           PY
           python3 - <<'PY'
-          from PIL import Image
+          from PIL import Image, ImageOps
           import os
-          # ic_stat_name: ícone pequeno da notificação (referenciado em validade.js)
+          # ic_stat_name: small icon da notificação. Android exige silhueta
+          # branca com transparência (ignora cor; logo colorida vira borrão/
+          # ícone genérico). Gera branco com alpha = luminância da logo
+          # (símbolo claro vira opaco, fundo escuro vira transparente).
           logo=Image.open('www/logo.png').convert('RGBA')
+          # recorta o miolo (símbolo) para não ficar pequeno demais
+          w,h=logo.size; m=int(min(w,h)*0.06)
+          logo=logo.crop((m,m,w-m,h-m))
+          lum=ImageOps.grayscale(logo.convert('RGB'))
+          # realça contraste: fundo escuro -> 0, símbolo claro -> 255
+          alpha=lum.point(lambda v: 0 if v<40 else min(255,int((v-40)*255/110)))
+          # respeita transparência original, se houver
+          orig=logo.split()[3]
+          alpha=Image.composite(alpha, Image.new('L',alpha.size,0), orig)
+          silhueta=Image.new('RGBA',logo.size,(255,255,255,0))
+          silhueta.putalpha(alpha)
           for folder,size in {'drawable-mdpi':24,'drawable-hdpi':36,'drawable-xhdpi':48,'drawable-xxhdpi':72,'drawable-xxxhdpi':96}.items():
               path=os.path.join('android/app/src/main/res',folder)
               os.makedirs(path,exist_ok=True)
-              logo.resize((size,size)).save(os.path.join(path,'ic_stat_name.png'))
-          print('ic_stat_name gerado')
+              silhueta.resize((size,size),Image.LANCZOS).save(os.path.join(path,'ic_stat_name.png'))
+          print('ic_stat_name silhueta branca gerado')
           PY
 
       - name: Gerar ícones a partir do logo
