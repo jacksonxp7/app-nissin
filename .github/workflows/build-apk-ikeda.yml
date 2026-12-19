@@ -44,6 +44,30 @@ jobs:
       - name: Sincronizar Capacitor
         run: npx cap sync android
 
+      - name: Firebase Cloud Messaging (push do chat)
+        run: |
+          if [ -f google-services.json ]; then
+            cp google-services.json android/app/google-services.json
+            python3 - <<'PY'
+          import pathlib
+          # classpath do plugin no build.gradle raiz
+          raiz = pathlib.Path('android/build.gradle'); s = raiz.read_text()
+          if 'com.google.gms:google-services' not in s:
+              s = s.replace("classpath 'com.android.tools.build:gradle",
+                            "classpath 'com.google.gms:google-services:4.4.2'\n        classpath 'com.android.tools.build:gradle", 1)
+              raiz.write_text(s)
+          # apply plugin no build.gradle do app
+          app = pathlib.Path('android/app/build.gradle'); s = app.read_text()
+          if 'com.google.gms.google-services' not in s:
+              s = s.replace("apply plugin: 'com.android.application'",
+                            "apply plugin: 'com.android.application'\napply plugin: 'com.google.gms.google-services'", 1)
+              app.write_text(s)
+          print('google-services aplicado: push FCM ativo neste APK')
+          PY
+          else
+            echo "::warning::apk-ikeda/google-services.json NAO existe no repo - APK sai SEM push FCM (notificacoes locais seguem funcionando). Baixe do console Firebase (app Android com.jackson.ikeda) e commite em apk-ikeda/google-services.json."
+          fi
+
       - name: Permissões de notificação (app fechado)
         run: |
           python3 -m pip install --quiet pillow || python3 -m pip install --quiet --break-system-packages pillow
