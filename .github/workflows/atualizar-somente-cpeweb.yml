@@ -1,0 +1,50 @@
+name: Atualizar Só CPEweb
+
+# Botão "🏪 Atualizar só CPEweb" do app IKEDA: consulta só o
+# CPEweb (estoque/PLU de todas as lojas, preços por loja e
+# detecção de chegou mercadoria), sem raspar o site e sem trocar
+# nome/preço/foto. O botão grava um gatilho tipo "cpeweb" e a
+# Cloud Function dispara o workflow da fila, que roda este mesmo
+# modo; este workflow é a via manual.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atualizar-estoque-confianca
+  cancel-in-progress: false
+
+jobs:
+  atualizar-cpeweb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Instalar Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r webscraping/requirements-actions.txt
+          python -m playwright install chromium --with-deps
+
+      - name: Atualizar só o CPEweb
+        env:
+          CPEWEB_USER: ${{ secrets.CPEWEB_USER }}
+          CPEWEB_PASS: ${{ secrets.CPEWEB_PASS }}
+        run: python webscraping/atualizar_confianca.py --somente-cpeweb
+
+      - name: Anexar resumo da corrida
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atualizar-resumo-cpeweb
+          path: atualizar-resumo.json
+          if-no-files-found: warn

@@ -6,8 +6,9 @@ name: Processar Marcas Pendentes
 # no site da Confiança, cria os produtos novos em confianca/{marca}/itens
 # com o estoque do CPEweb (todas as lojas) e, se não achar nada, remove a
 # marca da config do usuário. Sem nada na fila, termina em segundos.
-# Se houver um pedido 'atualizar tudo' (botão do app), o robô roda a
-# atualização completa em vez de só a fila — por isso o timeout maior.
+# Se houver pedido dos botões do app (só site / só CPEweb /
+# atualizar tudo), o robô roda o modo pedido em vez de só a fila
+# — por isso o timeout maior.
 on:
   schedule:
     - cron: "*/30 * * * *" # de 30 em 30 minutos
