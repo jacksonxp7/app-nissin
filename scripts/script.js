@@ -10,7 +10,7 @@ import { configs_screen } from './configs.js?v=8';
 import { layout } from './layout.js';
 import { chat_screen } from './chat.js?v=1';
 import { aplicarTemaSalvo } from './tema.js';
-import { iniciarPullRefresh, registrarAtualizacao, esconderSplash } from './pull-refresh.js?v=1';
+import { iniciarPullRefresh, registrarAtualizacao, esconderSplash } from './pull-refresh.js?v=2';
 
 // Pull-to-refresh: reexecuta a renderização da tela visível (in-page,
 // sem location.reload, que abriria o Chrome no wrapper do celular)
