@@ -4,16 +4,18 @@ import { getMarcasConfig, getMarcasConfiancaConfig, getLojasConfiancaConfig, loj
 /**
  * Notificação "Chegou mercadoria" (só no app Capacitor).
  *
- * Ao abrir o app (logado) e a cada 15 min com ele aberto, consulta
- * a coleção 'chegadas' (gravada pelo robô quando o estoque aumenta),
- * filtra as últimas 24h, as lojas visíveis e as marcas visíveis do
- * usuário (mesma regra da aba Chegou Mercadoria) e dispara uma
- * notificação local imediata para cada chegada ainda não avisada.
- * Mais de 5 chegadas novas viram uma notificação resumo.
+ * Ao abrir o app (logado), consulta a coleção 'chegadas' (gravada
+ * pelo robô quando o estoque aumenta), filtra as últimas 24h, as
+ * lojas visíveis e as marcas visíveis do usuário (mesma regra da
+ * aba Chegou Mercadoria) e agenda uma notificação local para cada
+ * chegada ainda não avisada, para a próxima 05:00 da manhã (pedido
+ * do Jackson: só uma vez de manhã, às 5h — nada de verificar a
+ * cada 15 min). Mais de 5 chegadas novas viram um resumo único.
  *
  * Limitação honesta: sem servidor de push, o app fechado não acorda
- * sozinho — a chegada é avisada na próxima abertura do app (ou na
- * verificação de 15 min com ele aberto).
+ * sozinho para descobrir chegadas novas — a verificação acontece na
+ * abertura do app; o aviso agendado para as 05:00 dispara mesmo com
+ * o app fechado.
  *
  * Fora do Capacitor (navegador) ou sem o plugin LocalNotifications,
  * tudo aqui é no-op e nada quebra.
@@ -22,13 +24,11 @@ import { getMarcasConfig, getMarcasConfiancaConfig, getLojasConfiancaConfig, loj
 const CHAVE_AVISADAS = 'ikeda_chegadas_avisadas';
 const MAX_IDS_GUARDADOS = 500;
 const JANELA_MS = 24 * 60 * 60 * 1000;
-const INTERVALO_MS = 15 * 60 * 1000;
 const LIMITE_RESUMO = 5;
 
 const Plugins = window.Capacitor?.Plugins;
 const LocalNotifications = Plugins?.LocalNotifications;
 
-let timer = null;
 let verificando = false;
 
 function ehNativo() {
@@ -74,6 +74,15 @@ async function garantirPermissao() {
     console.warn('Permissão de notificações (chegadas) não verificada:', e);
     return false;
   }
+}
+
+/* Próxima 05:00 da manhã: se ainda não passou das 05:00 de hoje,
+   hoje 05:00; senão, amanhã 05:00. */
+function proximaCincoDaManha() {
+  const alvo = new Date();
+  alvo.setHours(5, 0, 0, 0);
+  if (alvo.getTime() <= Date.now()) alvo.setDate(alvo.getDate() + 1);
+  return alvo.getTime();
 }
 
 function nomeDaLoja(numero) {
@@ -127,7 +136,7 @@ export async function verificarChegadas() {
     if (!novas.length) return;
     if (!await garantirPermissao()) return;
 
-    const agora = Date.now() + 1000;
+    const horarioAviso = proximaCincoDaManha();
     let notifications;
     if (novas.length > LIMITE_RESUMO) {
       const lojas = [...new Set(novas.map(c => nomeDaLoja(c.loja)))].join(', ');
@@ -135,7 +144,7 @@ export async function verificarChegadas() {
         title: '📦 Chegou mercadoria',
         body: `${novas.length} itens novos chegaram (${lojas}). Abra a aba Chegou Mercadoria.`,
         id: idNotificacao('chegadas-resumo-' + novas.map(c => c.id).join(',')),
-        schedule: { at: new Date(agora) },
+        schedule: { at: new Date(horarioAviso) },
         android: { importance: 'high', smallIcon: 'ic_stat_name', color: '#1256a8' }
       }];
     } else {
@@ -143,7 +152,7 @@ export async function verificarChegadas() {
         title: '📦 Chegou mercadoria',
         body: `${c.nome ?? 'Produto'} — ${nomeDaLoja(c.loja)}: chegou ${typeof c.chegou === 'number' ? c.chegou.toLocaleString('pt-BR') : '?'} un.`,
         id: idNotificacao('chegada-' + c.id),
-        schedule: { at: new Date(agora + i * 1000) },
+        schedule: { at: new Date(horarioAviso + i * 1000) },
         android: { importance: 'high', smallIcon: 'ic_stat_name', color: '#1256a8' }
       }));
     }
@@ -161,7 +170,6 @@ export async function verificarChegadas() {
 
 export function iniciarNotificacoesChegadas() {
   if (!ehNativo()) return;
+  // Só na abertura do app: agenda os avisos para a próxima 05:00.
   verificarChegadas();
-  if (timer) clearInterval(timer);
-  timer = setInterval(verificarChegadas, INTERVALO_MS);
 }
