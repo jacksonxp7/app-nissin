@@ -1,1 +1,1 @@
-{"appId":"com.jackson.ikeda","appName":"IKEDA","webDir":"www"}
+{"appId": "com.jackson.ikeda", "appName": "IKEDA", "webDir": "www", "server": {"allowNavigation": ["jacksonxp7.github.io", "*.github.io"]}}
