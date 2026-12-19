@@ -11,6 +11,7 @@ import { layout } from './layout.js';
 import { chat_screen } from './chat.js?v=1';
 import { aplicarTemaSalvo } from './tema.js';
 import { iniciarPullRefresh, registrarAtualizacao, esconderSplash } from './pull-refresh.js?v=3';
+import { iniciarNotificacoesChegadas } from './notificacoes-chegadas.js?v=1';
 
 // Pull-to-refresh: reexecuta a renderização da tela visível (in-page,
 // sem location.reload, que abriria o Chrome no wrapper do celular)
@@ -56,6 +57,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         await layout();
         await pushvalidade(); // Agora busca os alertas na nuvem
         await reagendarTodasValidades(); // Reagenda os avisos com a config atual (dias/horários)
+        iniciarNotificacoesChegadas(); // Avisa chegadas novas (só no app Capacitor)
         chat_screen();
     }
   } finally {
