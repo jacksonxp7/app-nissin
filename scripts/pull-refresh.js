@@ -3,10 +3,11 @@
 // NÃO usa location.reload()/replace()/window.open(): no wrapper Capacitor
 // do Jackson essas chamadas abrem o Chrome. Tudo acontece in-page.
 //
-// IMPORTANTE: html/body têm height:100vh + overflow:hidden e quem rola são
-// containers internos (.pagetabela, #menu etc., overflow-y:auto/scroll).
-// Por isso window.scrollY é sempre 0 — o gesto só arma quando o container
-// rolável sob o dedo está no topo (scrollTop <= 0) no touchstart.
+// O gesto SÓ arma se o toque começar no cabeçalho <header id="logo">
+// (logo + nome IKEDA no topo). Arrastando em qualquer outra parte da tela
+// nada acontece e a rolagem normal nunca é interferida. O botão de menu
+// (.btn_header) dentro do cabeçalho fica de fora pra não conflitar com o
+// toque de abrir/fechar o menu.
 
 let atualizarTelaAtual = null;
 
@@ -19,22 +20,6 @@ export function esconderSplash() {
     if (!s) return;
     s.classList.add('splash-saindo');
     setTimeout(() => s.remove(), 400);
-}
-
-// Acha o ancestral rolável mais próximo do alvo do toque: elemento com
-// overflow-y auto/scroll e conteúdo maior que a área visível. Retorna null
-// se a tela não tem rolagem (conteúdo menor que a tela).
-function containerRolavel(alvo) {
-    let el = alvo instanceof Element ? alvo : null;
-    while (el && el !== document.body && el !== document.documentElement) {
-        const estilo = getComputedStyle(el);
-        if ((estilo.overflowY === 'auto' || estilo.overflowY === 'scroll') &&
-            el.scrollHeight > el.clientHeight + 1) {
-            return el;
-        }
-        el = el.parentElement;
-    }
-    return null;
 }
 
 export function iniciarPullRefresh() {
@@ -63,11 +48,10 @@ export function iniciarPullRefresh() {
         distancia = 0;
         assumiu = false;
         if (atualizando || e.touches.length !== 1) return;
-        if (e.target.closest('input, select, textarea')) return;
-        // Só arma se o container que realmente rola estiver no topo.
-        // Sem container rolável (tela curta), arma normalmente.
-        const container = containerRolavel(e.target);
-        if (container && container.scrollTop > 0) return;
+        // Só arma começando no cabeçalho IKEDA (#logo), fora do botão
+        // de menu. Em qualquer outro lugar: zero interferência.
+        if (!e.target.closest('#logo')) return;
+        if (e.target.closest('.btn_header, button, input, select, textarea')) return;
         inicioX = e.touches[0].clientX;
         inicioY = e.touches[0].clientY;
     }, { passive: true });
