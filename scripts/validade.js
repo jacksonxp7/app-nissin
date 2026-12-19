@@ -1,6 +1,6 @@
 import { el, hojeISO, toque } from './utils.js';
 import { anexarSugestoes } from './sugestoes.js?v=1';
-import { getConfigs, getMarcasConfig, normalizarHorarios } from './configs.js'; // Importado getMarcasConfig
+import { getConfigs, getMarcasConfig, normalizarHorarios } from './configs.js?v=10'; // Importado getMarcasConfig
 import { db } from './firebase.js'; // Importado db
 import { 
     collection, 
@@ -19,7 +19,14 @@ const Plugins = window.Capacitor?.Plugins;
 const Filesystem = Plugins?.Filesystem;
 const FileOpener = Plugins?.FileOpener;
 const Share = Plugins?.Share;
-const LocalNotifications = Plugins?.LocalNotifications;
+/* LocalNotifications: acesso PREGUIÇOSO, na hora do uso. A ponte
+   do Capacitor pode injetar os plugins DEPOIS do carregamento
+   deste módulo (o app abre a página embutida e redireciona para
+   o site); capturar numa const no topo guardaria undefined para
+   sempre e nenhuma permissão seria pedida. */
+function obterLocalNotifications() {
+    return window.Capacitor?.Plugins?.LocalNotifications;
+}
 
 /* Estado do PDF gerado (para o modal de visualização) */
 let pdfBlob = null;
@@ -807,6 +814,8 @@ function montarPdfValidades(dados) {
    usuário já negou, não insiste (o aviso aparece quando ele
    tenta agendar de novo, em adicionarValidade / Configurações). */
 async function garantirPermissaoNotificacoes() {
+    const LocalNotifications = obterLocalNotifications();
+    if (!LocalNotifications) return false;
     try {
         if (typeof LocalNotifications.checkPermissions === 'function') {
             const atual = await LocalNotifications.checkPermissions();
@@ -824,6 +833,8 @@ async function garantirPermissaoNotificacoes() {
 /* Agenda os avisos de UM item (só o miolo, sem pedir permissão).
    Retorna quantos avisos foram agendados. */
 async function agendarAvisosItem(item, config) {
+    const LocalNotifications = obterLocalNotifications();
+    if (!LocalNotifications) return 0;
     const diffDias = diasAteVencimento(item.validade);
     if (Number.isNaN(diffDias)) return 0;
     const limiteAviso = config.diasAviso;
@@ -871,6 +882,7 @@ async function agendarAvisosItem(item, config) {
    motivo 'sem-plugin' (web, sem notificação de sistema),
    'permissao' (negada) ou 'erro'. */
 async function agendarAvisosCapacitor(item) {
+    const LocalNotifications = obterLocalNotifications();
     if (!LocalNotifications) return { ok: false, motivo: 'sem-plugin', agendados: 0 };
 
     try {
@@ -892,6 +904,7 @@ async function agendarAvisosCapacitor(item) {
    existe para não duplicar — inclusive avisos da versão antiga,
    que tinham IDs aleatórios e não dá para cancelar um por um. */
 async function cancelarTodosAvisos() {
+    const LocalNotifications = obterLocalNotifications();
     if (!LocalNotifications) return;
     try {
         if (typeof LocalNotifications.getPending !== 'function') return;
@@ -923,6 +936,7 @@ function idsAvisosValidade(item) {
 
 /* Cancela os avisos de UMA validade (usado ao excluir). */
 async function cancelarAvisosValidade(item) {
+    const LocalNotifications = obterLocalNotifications();
     if (!LocalNotifications || !item) return;
     try {
         const ids = idsAvisosValidade(item);
@@ -937,6 +951,7 @@ async function cancelarAvisosValidade(item) {
    após SALVAR TUDO — é isso que faz a mudança de diasAviso /
    horarios valer para os itens já cadastrados. */
 export async function reagendarTodasValidades() {
+    const LocalNotifications = obterLocalNotifications();
     if (!LocalNotifications) return { ok: false, motivo: 'sem-plugin', agendados: 0 };
     const userSessao = JSON.parse(localStorage.getItem('sessao_ikeda'));
     if (!userSessao) return { ok: false, motivo: 'sem-sessao', agendados: 0 };

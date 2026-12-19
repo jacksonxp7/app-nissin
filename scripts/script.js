@@ -1,17 +1,17 @@
-import { header } from './header.js?v=6';
-import { verificar_login, pushvalidade } from './login.js?v=2';
+import { header } from './header.js?v=7';
+import { verificar_login, pushvalidade } from './login.js?v=3';
 import { abastecer_screen } from './abastecimento.js?v=1';
 import { rodarEstoqueCompleto } from './estoque.js';
-import { rodarEstoqueConfianca } from './estoque-confianca.js?v=6';
-import { validadesfunc, reagendarTodasValidades } from './validade.js?v=3';
+import { rodarEstoqueConfianca } from './estoque-confianca.js?v=7';
+import { validadesfunc, reagendarTodasValidades } from './validade.js?v=4';
 import { rodarDashboard } from './dashboard.js';
 import { giro_vendas_screen } from './giro.js';
-import { configs_screen } from './configs.js?v=9';
+import { configs_screen } from './configs.js?v=10';
 import { layout } from './layout.js';
 import { chat_screen } from './chat.js?v=1';
 import { aplicarTemaSalvo } from './tema.js';
 import { iniciarPullRefresh, registrarAtualizacao, esconderSplash } from './pull-refresh.js?v=3';
-import { iniciarNotificacoesChegadas } from './notificacoes-chegadas.js?v=3';
+import { iniciarNotificacoesChegadas } from './notificacoes-chegadas.js?v=4';
 
 // Pull-to-refresh: reexecuta a renderização da tela visível (in-page,
 // sem location.reload, que abriria o Chrome no wrapper do celular)

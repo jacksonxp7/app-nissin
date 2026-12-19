@@ -321,6 +321,67 @@ function initManualDrag(container) {
     }
 }
 
+
+/* Botão "Testar notificação" (Configurações > Notificações):
+   diagnóstico no aparelho — mostra se o plugin existe, o estado
+   da permissão e agenda um aviso em 10 segundos. O acesso ao
+   plugin é preguiçoso (na hora do clique), nunca const no topo:
+   a ponte do Capacitor pode injetar depois do módulo carregar. */
+function initTesteNotificacao() {
+    const btn = el('cfg_testar_notificacao');
+    const status = el('cfg_teste_notificacao_status');
+    if (!btn || btn.dataset.ligado) return;
+    btn.dataset.ligado = '1';
+    btn.addEventListener('click', async () => {
+        const mostrar = (txt) => { if (status) status.textContent = txt; };
+        btn.disabled = true;
+        try {
+            const nativo = !!(window.Capacitor?.isNativePlatform?.());
+            const LocalNotifications = window.Capacitor?.Plugins?.LocalNotifications;
+            if (!LocalNotifications) {
+                mostrar(nativo
+                    ? '❌ Plugin de notificações NÃO encontrado no app. Instale o APK mais novo e tente de novo.'
+                    : '❌ Você está no navegador (sem plugin). Abra pelo app IKEDA instalado para testar.');
+                return;
+            }
+            let permissao = 'desconhecida';
+            if (typeof LocalNotifications.checkPermissions === 'function') {
+                permissao = (await LocalNotifications.checkPermissions())?.display || permissao;
+            }
+            if (permissao !== 'granted' && typeof LocalNotifications.requestPermissions === 'function') {
+                mostrar('Pedindo permissão de notificações… (permissão atual: ' + permissao + ')');
+                permissao = (await LocalNotifications.requestPermissions())?.display || permissao;
+            }
+            if (permissao !== 'granted') {
+                mostrar('❌ Permissão de notificações: ' + permissao + '. Libere em Configurações do Android > Apps > IKEDA > Notificações e teste de novo.');
+                return;
+            }
+            let exato = '';
+            if (typeof LocalNotifications.checkExactNotificationSetting === 'function') {
+                try {
+                    const r = await LocalNotifications.checkExactNotificationSetting();
+                    exato = ' Alarme exato: ' + (r?.exact_alarm || 'desconhecido') + '.';
+                } catch (e) { /* nem toda versão do plugin expõe */ }
+            }
+            const quando = new Date(Date.now() + 10000);
+            await LocalNotifications.schedule({
+                notifications: [{
+                    title: '🔔 IKEDA — teste de notificação',
+                    body: 'Funcionou! As notificações do IKEDA estão ativas neste aparelho.',
+                    id: 987654321,
+                    schedule: { at: quando },
+                    android: { importance: 'high', smallIcon: 'ic_stat_name', color: '#1256a8' }
+                }]
+            });
+            mostrar('✅ Plugin presente, permissão granted.' + exato + ' Notificação de teste agendada para daqui a 10 segundos — pode fechar o app.');
+        } catch (e) {
+            mostrar('❌ Erro ao agendar o teste: ' + (e?.message || e));
+        } finally {
+            btn.disabled = false;
+        }
+    });
+}
+
 export async function configs_screen() {
     const userSessao = JSON.parse(localStorage.getItem('sessao_ikeda'));
     if (!userSessao) return;
@@ -332,6 +393,7 @@ export async function configs_screen() {
     // e aplica o estado salvo neste aparelho.
     initColapsoConfig();
     aplicarEstadoColapso();
+    initTesteNotificacao();
 
     const [marcasFirebaseSnap, cfgMarcas, cfgGeral, cfgLojas, marcasConfFirebaseSnap, cfgMarcasConfianca, filaMarcasSnap, cfgChegadas] = await Promise.all([
         getDocs(collection(db, 'produtos')),
@@ -792,8 +854,8 @@ export async function configs_screen() {
                 await setDoc(doc(db, "usuarios", userSessao.nome, "configs", "chegadas"), chegadasObj);
 
                 const { rodarEstoqueCompleto } = await import('./estoque.js');
-                const { validadesfunc, reagendarTodasValidades } = await import('./validade.js?v=3');
-                const { rodarEstoqueConfianca } = await import('./estoque-confianca.js?v=6');
+                const { validadesfunc, reagendarTodasValidades } = await import('./validade.js?v=4');
+                const { rodarEstoqueConfianca } = await import('./estoque-confianca.js?v=7');
                 await rodarEstoqueCompleto();
                 validadesfunc();
                 await rodarEstoqueConfianca();
@@ -802,7 +864,7 @@ export async function configs_screen() {
                 // — sem isso, mudar a config não afetava os itens
                 // já cadastrados.
                 try {
-                    const { reagendarNotificacoesChegadas } = await import('./notificacoes-chegadas.js?v=3');
+                    const { reagendarNotificacoesChegadas } = await import('./notificacoes-chegadas.js?v=4');
                     await reagendarNotificacoesChegadas();
                 } catch (eChegadas) { /* navegador/sem plugin: horários já salvos */ }
                 const reag = await reagendarTodasValidades();

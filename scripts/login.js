@@ -1,8 +1,8 @@
 
 import { el, toque } from './utils.js';
 import { db } from './firebase.js';
-import { getConfigs } from './configs.js?v=9';
-import { diasAteVencimento } from './validade.js';
+import { getConfigs } from './configs.js?v=10';
+import { diasAteVencimento } from './validade.js?v=4';
 import { doc, getDoc, setDoc, updateDoc, collection, getDocs } from "https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore.js";
 
 // Tenta pegar os plugins do Capacitor ou define como objeto vazio para evitar erros
@@ -115,9 +115,9 @@ async function login() {
             localStorage.setItem('sessao_ikeda', JSON.stringify({ nome: user }));
             toque('mario_coin_s');
             await verificar_login();
-            const { validadesfunc, reagendarTodasValidades } = await import('./validade.js?v=3');
+            const { validadesfunc, reagendarTodasValidades } = await import('./validade.js?v=4');
             const { giro_vendas_screen } = await import('./giro.js');
-            const { configs_screen } = await import('./configs.js?v=9');
+            const { configs_screen } = await import('./configs.js?v=10');
             const { layout } = await import('./layout.js');
             const { chat_screen } = await import('./chat.js');
             await validadesfunc();

@@ -1,5 +1,5 @@
 import { db } from './firebase.js';
-import { getMarcasConfig, getMarcasConfiancaConfig, getLojasConfiancaConfig, getChegadasConfig, lojasVisiveis, LOJAS_CONFIANCA, nomeLoja } from './configs.js?v=9';
+import { getMarcasConfig, getMarcasConfiancaConfig, getLojasConfiancaConfig, getChegadasConfig, lojasVisiveis, LOJAS_CONFIANCA, nomeLoja } from './configs.js?v=10';
 
 /**
  * Notificação "Chegou mercadoria" (só no app Capacitor).
@@ -27,13 +27,17 @@ const MAX_IDS_GUARDADOS = 500;
 const JANELA_MS = 24 * 60 * 60 * 1000;
 const LIMITE_RESUMO = 5;
 
-const Plugins = window.Capacitor?.Plugins;
-const LocalNotifications = Plugins?.LocalNotifications;
+/* Acesso PREGUIÇOSO ao plugin, na hora do uso: a ponte do
+   Capacitor pode injetar depois do carregamento do módulo;
+   capturar numa const no topo guardaria undefined para sempre. */
+function obterLocalNotifications() {
+  return window.Capacitor?.Plugins?.LocalNotifications;
+}
 
 let verificando = false;
 
 function ehNativo() {
-  return !!(window.Capacitor?.isNativePlatform?.() && LocalNotifications);
+  return !!(window.Capacitor?.isNativePlatform?.() && obterLocalNotifications());
 }
 
 function lerLista(chave) {
@@ -71,6 +75,8 @@ function idNotificacao(texto) {
 }
 
 async function garantirPermissao() {
+  const LocalNotifications = obterLocalNotifications();
+  if (!LocalNotifications) return false;
   try {
     if (typeof LocalNotifications.checkPermissions === 'function') {
       const atual = await LocalNotifications.checkPermissions();
@@ -162,6 +168,7 @@ export async function verificarChegadas() {
     const novas = await buscarChegadasNovas(corteVerificacao);
     if (!novas.length) return;
     if (!await garantirPermissao()) return;
+    const LocalNotifications = obterLocalNotifications();
     let notifications;
     if (novas.length > LIMITE_RESUMO) {
       const lojas = [...new Set(novas.map(c => nomeDaLoja(c.loja)))].join(', ');
@@ -202,6 +209,7 @@ export async function verificarChegadas() {
    chegadas e agenda de novo já nos horários novos. */
 export async function reagendarNotificacoesChegadas() {
   if (!ehNativo()) return;
+  const LocalNotifications = obterLocalNotifications();
   try {
     if (typeof LocalNotifications.getPending === 'function' &&
         typeof LocalNotifications.cancel === 'function') {
