@@ -1590,3 +1590,221 @@ body[data-tamanho="grande"] #chegou_mercadoria .chegou_comparacao { font-size: 1
 #pull-refresh .pull-spinner { width: 22px; height: 22px; border-radius: 50%; border: 3px solid #bfdbfe; border-top-color: #1d4ed8; }
 #pull-refresh .pull-spinner.girando { animation: splash-girar .7s linear infinite; }
 body { overscroll-behavior-y: contain; }
+
+/* ============================================================
+   CONFIGURAÇÕES — NOTIFICAÇÕES E APARÊNCIA
+   Linhas alinhadas, controles grandes para toque e amostras
+   de cor circulares. Os ids e handlers continuam os mesmos.
+   ============================================================ */
+#configs .config_card_visual {
+  padding: 20px 18px;
+  overflow: hidden;
+}
+#configs .config_card_visual h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  line-height: 1.2;
+}
+#configs .config_card_visual .config_opcoes {
+  display: flex;
+  flex-direction: column;
+}
+#configs .config_card_visual .config_linha {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 148px;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 72px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+#configs .config_card_visual .config_rotulo {
+  width: auto;
+  min-width: 0;
+  color: #dbeafe;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.25;
+  text-align: left;
+  overflow-wrap: break-word;
+}
+#configs .config_card_visual .config_controle {
+  width: 148px;
+  height: 56px;
+  min-height: 56px;
+  padding: 0 10px;
+  border: 2px solid rgba(148, 163, 184, 0.45);
+  border-radius: 14px;
+  background: #fff;
+  color: #0f172a;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+#configs .config_card_visual select.config_controle {
+  padding-right: 28px;
+  text-align: left;
+}
+#configs .config_card_visual .config_controle:focus-visible,
+#configs .config_card_visual .config_botao_teste:focus-visible,
+#configs .config_card_visual .tema_cor_btn:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px var(--accent);
+}
+#configs .config_teste_notificacao {
+  display: block;
+  width: 100%;
+  padding-top: 16px;
+}
+#configs .config_botao_teste {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 58px;
+  padding: 14px 16px;
+  border: 0;
+  border-radius: 15px;
+  background: linear-gradient(135deg, var(--secondary), var(--accent));
+  color: #fff;
+  font-size: 17px;
+  font-weight: 850;
+  line-height: 1.25;
+  text-align: center;
+  white-space: normal;
+  cursor: pointer;
+  box-shadow: 0 7px 18px rgba(0, 0, 0, 0.28);
+}
+#configs .config_botao_teste:active {
+  transform: scale(0.985);
+}
+#configs .config_status_teste {
+  width: 100%;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 13px;
+  background: rgba(15, 23, 42, 0.42);
+  color: #e2e8f0;
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+#configs .config_status_teste:empty {
+  display: none;
+}
+#configs .config_cores_bloco {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 14px;
+  width: 100%;
+  padding: 12px 0 16px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+#configs .config_cores_bloco .tema_cores {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: start;
+  gap: 8px;
+  width: 100%;
+  padding-bottom: 25px;
+}
+#configs .config_cores_bloco .tema_cor_btn {
+  position: relative;
+  justify-self: center;
+  flex: none;
+  width: min(58px, 100%);
+  min-width: 0;
+  height: auto;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 3px solid rgba(255, 255, 255, 0.72);
+  border-radius: 50%;
+  color: #fff;
+  box-shadow:
+    inset 0 8px 14px rgba(255, 255, 255, 0.28),
+    inset 0 -10px 16px rgba(0, 0, 0, 0.28),
+    0 5px 12px rgba(0, 0, 0, 0.32);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+#configs .config_cores_bloco .tema_cor_btn:active {
+  transform: scale(0.94);
+}
+#configs .config_cores_bloco .tema_cor_btn.selecionado {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+  box-shadow:
+    inset 0 8px 14px rgba(255, 255, 255, 0.3),
+    inset 0 -10px 16px rgba(0, 0, 0, 0.28),
+    0 0 0 7px var(--accent),
+    0 7px 16px rgba(0, 0, 0, 0.38);
+}
+#configs .config_cores_bloco .tema_cor_btn.selecionado::after {
+  content: "✓";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 27px;
+  font-weight: 900;
+  line-height: 1;
+  text-shadow: 0 2px 5px rgba(0, 0, 0, 0.65);
+}
+#configs .config_cores_bloco .tema_cor_nome {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  width: 72px;
+  transform: translateX(-50%);
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: center;
+  pointer-events: none;
+}
+#configs .config_cores_bloco .tema_cor_btn.selecionado .tema_cor_nome {
+  color: #fff;
+}
+body[data-tamanho="grande"] #configs .config_card_visual .config_rotulo {
+  font-size: 18px;
+}
+@media (max-width: 380px) {
+  #configs .config_card_visual {
+    padding: 18px 14px;
+  }
+  #configs .config_card_visual .config_linha {
+    grid-template-columns: minmax(0, 1fr) 132px;
+    gap: 10px;
+  }
+  #configs .config_card_visual .config_controle {
+    width: 132px;
+    font-size: 16px;
+  }
+  #configs .config_card_visual .config_rotulo {
+    font-size: 15px;
+  }
+  #configs .config_cores_bloco .tema_cor_nome {
+    width: 62px;
+    font-size: 11px;
+  }
+}
+@media (max-width: 330px) {
+  #configs .config_card_visual .config_linha {
+    grid-template-columns: minmax(0, 1fr) 122px;
+  }
+  #configs .config_card_visual .config_controle {
+    width: 122px;
+    padding-right: 6px;
+    padding-left: 6px;
+  }
+}
