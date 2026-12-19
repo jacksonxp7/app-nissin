@@ -34,6 +34,7 @@ jobs:
         run: |
           mkdir -p www
           cp ../carregando.html www/index.html
+          cp ../carregando.html www/carregando.html
           cp ../img/logo.png www/logo.png || cp ../logo.png www/logo.png || true
           ls -l www
 
