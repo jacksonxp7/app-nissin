@@ -45,7 +45,7 @@ jobs:
 
       - name: Permissões de notificação (app fechado)
         run: |
-          
+          python3 -m pip install --quiet pillow || python3 -m pip install --quiet --break-system-packages pillow
           python3 - <<'PY'
           import re
           p='android/app/src/main/AndroidManifest.xml'
@@ -56,7 +56,6 @@ jobs:
           open(p,'w').write(s)
           print('permissoes ok')
           PY
-          python3 -m pip install --quiet pillow || python3 -m pip install --quiet --break-system-packages pillow
           python3 - <<'PY'
           from PIL import Image
           import os
