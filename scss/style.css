@@ -1376,6 +1376,24 @@ body[data-tamanho="grande"] #itens_confianca .class_produto .produto p.plu_estoq
   text-align: center;
   font-size: 15px;
 }
+#chegou_mercadoria .chegou_ultima_atualizacao {
+  width: 92%;
+  margin: 0 auto 14px;
+  padding: 12px 16px;
+  box-sizing: border-box;
+  background: rgba(255, 255, 255, 0.95);
+  border: 2px solid var(--primary);
+  border-radius: 15px;
+  box-shadow: var(--box-shadow);
+  color: var(--primary);
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.3;
+  text-align: center;
+}
+body[data-tamanho="grande"] #chegou_mercadoria .chegou_ultima_atualizacao {
+  font-size: 18px;
+}
 #chegou_mercadoria .chegou_marca {
   width: 92%;
   margin: 0 auto 10px;
