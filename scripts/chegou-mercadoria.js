@@ -19,6 +19,30 @@ import { getMarcasConfig, getMarcasConfiancaConfig, getLojasConfiancaConfig, loj
 
 const DIAS_VISIVEIS = 5;
 
+function criarBannerUltimaAtualizacao(ultimaAtualizacao) {
+  const banner = document.createElement('div');
+  banner.className = 'chegou_ultima_atualizacao';
+
+  if (!ultimaAtualizacao) {
+    banner.textContent = '🕐 Última atualização: sem registros recentes';
+    return banner;
+  }
+
+  const data = new Date(ultimaAtualizacao);
+  const diaMes = data.toLocaleDateString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit'
+  });
+  const hora = data.toLocaleTimeString('pt-BR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  });
+
+  banner.textContent = `🕐 Última atualização: ${diaMes} às ${hora}`;
+  return banner;
+}
+
 export async function rodarChegouMercadoria() {
 
   const container = document.getElementById('chegou_mercadoria');
@@ -60,10 +84,19 @@ export async function rodarChegouMercadoria() {
 
     const chegadas = [];
     let escondidasPorMarca = 0;
+    let ultimaAtualizacao = null;
     snap.forEach(docChegada => {
       const c = docChegada.data();
       const quando = Date.parse(c.criado_em || '');
-      if (Number.isNaN(quando) || quando < limite) return;
+      if (Number.isNaN(quando)) return;
+
+      // Data global real da coleção, antes dos filtros de período,
+      // loja e marca: é quando o robô gravou a chegada mais recente.
+      if (ultimaAtualizacao === null || quando > ultimaAtualizacao) {
+        ultimaAtualizacao = quando;
+      }
+
+      if (quando < limite) return;
       if (!visiveis[String(c.loja)]) return;
       if (!marcasExistentes.has(c.marca || 'sem marca')) {
         escondidasPorMarca++;
@@ -77,9 +110,17 @@ export async function rodarChegouMercadoria() {
     });
 
     if (!chegadas.length) {
-      container.innerHTML = escondidasPorMarca
-        ? '<p class="chegou_aviso">As chegadas dos últimos 5 dias são de marcas desmarcadas em Configurações.</p>'
-        : '<p class="chegou_aviso">Nenhuma mercadoria chegou nos últimos 5 dias.</p>';
+      const aviso = document.createElement('p');
+      aviso.className = 'chegou_aviso';
+      aviso.textContent = escondidasPorMarca
+        ? 'As chegadas dos últimos 5 dias são de marcas desmarcadas em Configurações.'
+        : 'Nenhuma mercadoria chegou nos últimos 5 dias.';
+
+      container.innerHTML = '';
+      container.append(
+        criarBannerUltimaAtualizacao(ultimaAtualizacao),
+        aviso
+      );
       return;
     }
 
@@ -105,6 +146,9 @@ export async function rodarChegouMercadoria() {
     });
 
     container.innerHTML = '';
+    container.appendChild(
+      criarBannerUltimaAtualizacao(ultimaAtualizacao)
+    );
 
     for (const numeroLoja of lojasOrdenadas) {
 

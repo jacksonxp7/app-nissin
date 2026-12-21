@@ -1,6 +1,6 @@
 import { el, toque } from './utils.js';
 import { rodarDashboard } from './dashboard.js';
-import { rodarChegouMercadoria } from './chegou-mercadoria.js?v=7';
+import { rodarChegouMercadoria } from './chegou-mercadoria.js?v=8';
 
 export function header() {
     const telas = {
